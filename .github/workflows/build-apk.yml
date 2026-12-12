@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   build:
-    name: Assemble debug APK
+    name: Assemble release APK
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -42,14 +42,29 @@ jobs:
             "ndk;27.2.12479018" \
             "cmake;3.22.1"
 
-      - name: Assemble debug APK
-        working-directory: android/CyanBridge
-        run: ./gradlew --no-daemon --stacktrace :app:assembleDebug
+      - name: Decode release keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "::error::KEYSTORE_BASE64 secret is missing. Add it in Settings > Secrets and variables > Actions."
+            exit 1
+          fi
+          echo "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$RUNNER_TEMP/grum-release.keystore"
+          echo "GRUM_KEYSTORE_PATH=$RUNNER_TEMP/grum-release.keystore" >> "$GITHUB_ENV"
 
-      - name: Upload debug APK
+      - name: Assemble release APK
+        working-directory: android/CyanBridge
+        env:
+          GRUM_KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          GRUM_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          GRUM_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: ./gradlew --no-daemon --stacktrace -PreleaseWithoutNpu=true :app:assembleRelease
+
+      - name: Upload release APK
         uses: actions/upload-artifact@v4
         with:
-          name: grum-glasses-debug-apk
-          path: android/CyanBridge/app/build/outputs/apk/debug/app-debug.apk
+          name: grum-glasses-release-apk
+          path: android/CyanBridge/app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
           retention-days: 14
