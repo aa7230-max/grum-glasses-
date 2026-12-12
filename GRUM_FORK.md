@@ -45,3 +45,14 @@ Worker Secret `GLASSES_API_KEY` 등록이 필요합니다 (값은 앱 설정에�
   CyanBridge 유료 서버 빌드 + 펌웨어 덮어쓰기라 쓰지 않는다. 대신 템플 버튼으로 불러도 같은 흐름으로 구름에게 간다.
 - 라이브 영상: HeyCyan 프로필은 `LivePreviewManager`로 실시간 프레임을 받을 수 있다
   (Walking Aid의 HEYCYAN_VIDEO, Gemini Live 비전이 사용). 다음 단계 "구름 라이브"는 이 프레임을 구름 look 모드로 보낸다.
+
+## 2.7.0-grum.3 (2026-12-13) — 구름 라이브
+
+- Gemini Live가 구름이로 돈다: 구름 서버가 열쇠(설정의 구름 서버 API 키)로 확인한 뒤
+  `POST /v1/glasses/live/token`에서 구름이 성격·최근 대화·도구가 들어간 Live 토큰을 준다 (`ai/live/GrumLive.kt`).
+  구름 서버가 꺼져 있거나 키가 없으면 예전 CyanBridge 릴레이를 쓴다.
+- 도구: 기억 찾기·일정·상태 점검·웹 검색은 `POST /v1/glasses/live/tool`로 서버가 실행. 터미널은 안경에서 열지 않음.
+- 기록: 한 턴이 끝날 때마다 말한 것·답한 것을 `POST /v1/glasses/live/log`로 보내 구름 앱 대화(tgchat)에 쌓는다.
+- "그냥 얘기하자", "라이브 켜줘" 같은 말은 다시 [live]로 가서 구름 라이브가 켜진다 (`SpokenSystemTurnPrimer`).
+- 영상: Live 비전 설정(사진 한 장 / 말할 때마다 사진 / 실시간 영상)은 기존 그대로 쓴다. 프레임은 폰→Gemini로 바로 가고 서버에 저장하지 않는다.
+- 서버 쪽: clover `server/src/glasslive.js` (+ `test-glasslive.mjs`).

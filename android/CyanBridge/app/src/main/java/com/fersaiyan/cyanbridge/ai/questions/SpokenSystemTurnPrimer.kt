@@ -29,7 +29,7 @@ internal object SpokenSystemTurnPrimer {
     data class RouteSetup(
         val phoneTasks: Boolean,
         val plugins: Set<ImageQuestionDefaults.PluginRoute>,
-        /** Grum fork: false while the Grum remote server is the default AI (no [live] hand-off). */
+        /** Grum fork: false only when the Grum server is the AI but has no key for 구름 Live. */
         val liveRoute: Boolean = true,
     ) {
         override fun toString(): String =
@@ -40,7 +40,9 @@ internal object SpokenSystemTurnPrimer {
     fun currentSetup(context: Context): RouteSetup = RouteSetup(
         phoneTasks = runCatching { LocalAgentController.unavailableReason(context) == null }.getOrDefault(false),
         plugins = runCatching { PluginVoiceCommands.offered(context) }.getOrDefault(emptySet()),
-        liveRoute = !runCatching { RemoteOpenAiPrefs.isActive(context) }.getOrDefault(false),
+        // Grum fork: Live is 구름이 when the Grum server has a key, so "let's talk" may start it again.
+        liveRoute = runCatching { com.fersaiyan.cyanbridge.ai.live.GrumLive.active(context) }.getOrDefault(false) ||
+            !runCatching { RemoteOpenAiPrefs.isActive(context) }.getOrDefault(false),
     )
 
     /** A decision question was built with this setup (it is what the engine now caches). */

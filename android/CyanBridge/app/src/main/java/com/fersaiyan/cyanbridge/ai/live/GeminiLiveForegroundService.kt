@@ -94,7 +94,8 @@ class GeminiLiveForegroundService : Service(), GeminiLiveClient.Listener {
                 }
             )
         }
-        client = GeminiLiveClient(this, this, tokenProvider = GeminiLiveDebugEndpoint.tokenProvider(this))
+        // Grum fork: Live runs as 구름이 through the Grum server when it is the active AI.
+        client = GeminiLiveClient(this, this, tokenProvider = GeminiLiveDebugEndpoint.tokenProvider(this) ?: GrumLive.tokenProvider(this))
         announcementTts = TtsSpeaker(applicationContext, TAG)
         visionController = GeminiLiveVisionController(this, client!!) { message ->
             visionStatus = message
@@ -193,6 +194,7 @@ class GeminiLiveForegroundService : Service(), GeminiLiveClient.Listener {
     }
 
     override fun onDestroy() {
+        flushGrumTurn()
         sessionRunning = false
         idleStopJob?.cancel()
         responseIdleJob?.cancel()
@@ -459,6 +461,7 @@ class GeminiLiveForegroundService : Service(), GeminiLiveClient.Listener {
     }
 
     override fun onModelTurnComplete() {
+        flushGrumTurn()
         serviceScope.launch(Dispatchers.Main) {
             if (!runPendingEndAction("goodbye spoken")) scheduleResponseIdleTimeout()
         }
@@ -505,6 +508,11 @@ class GeminiLiveForegroundService : Service(), GeminiLiveClient.Listener {
                         }
                     }
                 }
+                in GrumLive.SERVER_TOOLS -> {
+                    // Grum fork: memory, schedule, status and web search run on the Grum server.
+                    val reply = GrumLive.runTool(applicationContext, name, args)
+                    client?.sendToolResponse(id, name, reply)
+                }
                 else -> sessionClient.sendToolResponse(id, name, JSONObject().put("result", "error").put("message", "Unknown tool"))
             }
         }
@@ -530,7 +538,28 @@ class GeminiLiveForegroundService : Service(), GeminiLiveClient.Listener {
         return true
     }
 
+    // Grum fork: what was said in this turn, kept in 구름's chat history when the turn ends.
+    private val grumSaid = StringBuilder()
+    private val grumReply = StringBuilder()
+    /** Outlives the service so the last turn is still saved after Live stops. */
+    private val grumLogScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    private fun flushGrumTurn() {
+        val said: String
+        val reply: String
+        synchronized(grumSaid) {
+            said = grumSaid.toString().trim()
+            reply = grumReply.toString().trim()
+            grumSaid.setLength(0)
+            grumReply.setLength(0)
+        }
+        if (said.isEmpty() && reply.isEmpty()) return
+        val app = applicationContext
+        grumLogScope.launch { runCatching { GrumLive.log(app, said, reply) } }
+    }
+
     override fun onTranscription(input: Boolean, text: String) {
+        if (text.isNotBlank()) synchronized(grumSaid) { (if (input) grumSaid else grumReply).append(text) }
         if (input && text.isNotBlank()) serviceScope.launch(Dispatchers.Main) {
             cancelResponseIdleTimeout("user transcription")
         }
