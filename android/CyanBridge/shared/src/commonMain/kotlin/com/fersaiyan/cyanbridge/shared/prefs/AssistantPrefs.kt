@@ -13,7 +13,8 @@ private const val IOS_REMOTE_OPENAI_SUITE = "cyanbridge_remote_openai"
 /** Assistant routing, wake word, image questions, language and remote model server. */
 object AssistantPrefs {
     object Provider : PrefsFile("ai_provider_prefs") {
-        val provider = string("provider", AiProviderType.CLI_RELAY.wire)
+        // Grum fork: default to Local Models, which routes to the Grum server below.
+        val provider = string("provider", AiProviderType.LOCAL_MODELS.wire)
         val relayBaseUrl = string("relay_base_url", DEFAULT_RELAY_URL)
         val relayBackend = string("relay_backend", CliRelayBackend.GEMINI.wire)
     }
@@ -56,11 +57,13 @@ object AssistantPrefs {
      * on Android and in the Keychain on iOS.
      */
     object RemoteOpenAi : PrefsFile("remote_openai_prefs") {
-        val baseUrl = string("base_url", "", iosFile = IOS_REMOTE_OPENAI_SUITE)
+        // Grum fork: default backend is the user's Grum (구름) server. The API key is NOT
+        // bundled; the user enters it once in Settings (stored in RemoteOpenAiSecrets).
+        val baseUrl = string("base_url", "https://si-character-server.seacat.workers.dev/v1", iosFile = IOS_REMOTE_OPENAI_SUITE)
         /** Plaintext copy written by old builds; moved to [RemoteOpenAiSecrets] on first read. */
         val legacyApiKey = string("api_key", "")
-        val model = string("model", "", iosFile = IOS_REMOTE_OPENAI_SUITE)
-        val enabled = boolean("enabled", false, iosFile = IOS_REMOTE_OPENAI_SUITE)
+        val model = string("model", "grum", iosFile = IOS_REMOTE_OPENAI_SUITE)
+        val enabled = boolean("enabled", true, iosFile = IOS_REMOTE_OPENAI_SUITE)
         val studioBridgeEnabled = boolean("studio_bridge_enabled", false)
     }
 
