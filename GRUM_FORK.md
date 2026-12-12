@@ -36,3 +36,12 @@ Worker Secret `GLASSES_API_KEY` 등록이 필요합니다 (값은 앱 설정에�
   (platform android-37.1 + build-tools 37.0.0 수동 설치)
 - Gradle 9.6.1, `-Djava.net.preferIPv4Stack=true` 필수 (이 VM에서 데몬 소켓 문제)
 - 메모리 제한으로 `--max-workers=2`, 힙 2g, Kotlin in-process로 빌드
+
+## 2.6.3-grum.2 (2026-12-13)
+
+- 이어서 대화: 답이 끝난 뒤 다시 듣는 시간을 4초에서 8초로 늘림 (`SpokenFollowUps.LISTEN_MS`).
+  호출어 없이 계속 말을 걸 수 있다. 8초 동안 말이 없으면 대기로 돌아간다.
+- 호출어 메모: "헤이 사이언"은 안경 펌웨어 안에 있다. 앱의 호출어 바꾸기(Pro 맞춤 펌웨어)는
+  CyanBridge 유료 서버 빌드 + 펌웨어 덮어쓰기라 쓰지 않는다. 대신 템플 버튼으로 불러도 같은 흐름으로 구름에게 간다.
+- 라이브 영상: HeyCyan 프로필은 `LivePreviewManager`로 실시간 프레임을 받을 수 있다
+  (Walking Aid의 HEYCYAN_VIDEO, Gemini Live 비전이 사용). 다음 단계 "구름 라이브"는 이 프레임을 구름 look 모드로 보낸다.

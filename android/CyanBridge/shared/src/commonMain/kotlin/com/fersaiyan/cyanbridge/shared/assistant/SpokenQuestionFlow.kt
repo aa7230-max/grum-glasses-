@@ -243,7 +243,7 @@ data class SpokenQuestionSettings(
     /** Speech must start this soon after the cue. */
     val questionOnsetMs: Long = 5_000L,
     /** How long the glasses listen for a follow-up after a spoken answer (speech must start within it). */
-    val followUpWindowMs: Long = 4_000L,
+    val followUpWindowMs: Long = SpokenFollowUps.LISTEN_MS,
     /** Without a photo by then the question is answered without it. */
     val photoTimeoutMs: Long = 45_000L,
     /** A live conversation opened from a photo question waits this long for its photo (it starts meanwhile). */

@@ -11,8 +11,11 @@ import com.fersaiyan.cyanbridge.shared.prefs.set
  * commands "ligar continuação" / "desligar continuação" change it.
  */
 object SpokenFollowUps {
-    /** Android's follow-up window (SpokenQuestionSettings.followUpWindowMs). */
-    const val LISTEN_MS = 4_000L
+    /**
+     * Android's follow-up window (SpokenQuestionSettings.followUpWindowMs).
+     * Grum fork: 8 s instead of 4 s so a conversation with Grum keeps going without saying the wake word again.
+     */
+    const val LISTEN_MS = 8_000L
 
     fun enabled(): Boolean = AssistantPrefs.QuestionRouting.store()[AssistantPrefs.QuestionRouting.followUps]
 
