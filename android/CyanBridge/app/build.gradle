@@ -81,6 +81,18 @@ if (keystorePropertiesFile.exists()) {
     keystoreProperties.load(new FileInputStream(keystorePropertiesFile))
 }
 
+// CI release signing (GitHub Actions): keystore details come from environment variables
+// injected from repository secrets, so nothing secret is committed. Used only when
+// keystore.properties is absent; when the variables are missing too, the release build
+// stays unsigned exactly as before and local/debug builds are unaffected.
+def grumKeystorePath = System.getenv("GRUM_KEYSTORE_PATH")
+def grumKeystorePassword = System.getenv("GRUM_KEYSTORE_PASSWORD")
+def grumKeyAlias = System.getenv("GRUM_KEY_ALIAS")
+def grumKeyPassword = System.getenv("GRUM_KEY_PASSWORD")
+def grumEnvSigning = [grumKeystorePath, grumKeystorePassword, grumKeyAlias, grumKeyPassword]
+        .every { it != null && !it.trim().isEmpty() }
+def releaseSigningAvailable = keystorePropertiesFile.exists() || grumEnvSigning
+
 def localProperties = new Properties()
 def localPropertiesFile = rootProject.file("local.properties")
 if (localPropertiesFile.exists()) {
@@ -254,6 +266,11 @@ android {
                 storePassword = keystoreProperties["storePassword"]
                 keyAlias = keystoreProperties["keyAlias"]
                 keyPassword = keystoreProperties["keyPassword"]
+            } else if (grumEnvSigning) {
+                storeFile = file(grumKeystorePath)
+                storePassword = grumKeystorePassword
+                keyAlias = grumKeyAlias
+                keyPassword = grumKeyPassword
             }
         }
     }
@@ -270,7 +287,7 @@ android {
             }
         }
         release {
-            if (keystorePropertiesFile.exists()) {
+            if (releaseSigningAvailable) {
                 signingConfig = signingConfigs.release
             }
             // R8 shrinking (unused library code such as most Material icons) and resource
