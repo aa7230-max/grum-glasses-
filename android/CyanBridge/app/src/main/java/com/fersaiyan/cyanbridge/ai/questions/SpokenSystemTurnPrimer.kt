@@ -8,6 +8,7 @@ import android.os.Build
 import android.util.Log
 import com.fersaiyan.cyanbridge.ai.vision.ImageQuestionDefaults
 import com.fersaiyan.cyanbridge.localagent.LocalAgentController
+import com.fersaiyan.cyanbridge.localmodels.remote.RemoteOpenAiPrefs
 import com.fersaiyan.cyanbridge.plugins.PluginVoiceCommands
 
 /**
@@ -25,15 +26,21 @@ internal object SpokenSystemTurnPrimer {
     @Volatile private var cachedSetup: RouteSetup? = null
 
     /** What changes the decision turn's route list: [phone] and the plugin tags. */
-    data class RouteSetup(val phoneTasks: Boolean, val plugins: Set<ImageQuestionDefaults.PluginRoute>) {
+    data class RouteSetup(
+        val phoneTasks: Boolean,
+        val plugins: Set<ImageQuestionDefaults.PluginRoute>,
+        /** Grum fork: false while the Grum remote server is the default AI (no [live] hand-off). */
+        val liveRoute: Boolean = true,
+    ) {
         override fun toString(): String =
-            (listOfNotNull("phone".takeIf { phoneTasks }) + plugins.map { it.route.tag }).joinToString(",").ifEmpty { "none" }
+            (listOfNotNull("phone".takeIf { phoneTasks }, "live".takeIf { liveRoute }) + plugins.map { it.route.tag }).joinToString(",").ifEmpty { "none" }
     }
 
     /** The setup a decision question would use now. */
     fun currentSetup(context: Context): RouteSetup = RouteSetup(
         phoneTasks = runCatching { LocalAgentController.unavailableReason(context) == null }.getOrDefault(false),
         plugins = runCatching { PluginVoiceCommands.offered(context) }.getOrDefault(emptySet()),
+        liveRoute = !runCatching { RemoteOpenAiPrefs.isActive(context) }.getOrDefault(false),
     )
 
     /** A decision question was built with this setup (it is what the engine now caches). */

@@ -290,15 +290,37 @@ object ImageQuestionDefaults {
      * example of each plugin in [plugins] (in [PluginRoute] order, so one setup always gives the same text and the same
      * prefill-cache key), and one "stop" example for the first plugin that has one.
      */
-    fun spokenDecisionRoutes(phoneTasks: Boolean, plugins: Set<PluginRoute> = emptySet()): String {
-        val base = if (phoneTasks) SPOKEN_DECISION_ROUTES else SPOKEN_DECISION_ROUTES_NO_PHONE
+    fun spokenDecisionRoutes(
+        phoneTasks: Boolean,
+        plugins: Set<PluginRoute> = emptySet(),
+        liveRoute: Boolean = true,
+    ): String {
+        // Grum fork: with the Grum remote server as the default AI, casual conversation must be
+        // answered by Grum itself ([answer]), not handed to Gemini Live. The [live] rule tells the
+        // decision model "just talk with you" -> [live], which is how a fresh install ended up in
+        // Gemini Live. Explicit Live stays available from the dashboard button.
+        val rawBase = if (phoneTasks) SPOKEN_DECISION_ROUTES else SPOKEN_DECISION_ROUTES_NO_PHONE
+        val base = if (liveRoute) rawBase else rawBase
+            .replace(
+                "[live] alone: they want to start Gemini Live or live mode, just talk with you, or have you keep describing while they move. Gemini Live is always [live], never [phone].\n",
+                "",
+            )
+            .replace(
+                "[live] alone: they want to start Gemini Live or live mode, just talk with you, or have you keep describing while they move. Gemini Live is always [live].\n",
+                "",
+            )
+            .replace("\"Can you start Gemini Live?\" -> [live]\n", "")
+            .replace(
+                "\"Let's just talk for a while.\" -> [live]\n",
+                "\"Let's just talk for a while.\" -> [answer] Sure, what shall we talk about?\n",
+            )
         val on = PluginRoute.entries.filter { it in plugins }
         if (on.isEmpty()) return base
-        check(IGNORE_RULE_START in base && LIVE_EXAMPLE_START in base)
+        check(IGNORE_RULE_START in base)
         val examples = on.joinToString("") { it.example } + on.firstNotNullOfOrNull { it.stopExample }.orEmpty()
         val routes = base
             .replace(IGNORE_RULE_START, on.joinToString("") { it.rule } + IGNORE_RULE_START)
-            .replace(LIVE_EXAMPLE_START, examples + LIVE_EXAMPLE_START)
+            .let { if (LIVE_EXAMPLE_START in it) it.replace(LIVE_EXAMPLE_START, examples + LIVE_EXAMPLE_START) else it.replace(LAST_TALK_TO_OTHERS_EXAMPLE, examples + LAST_TALK_TO_OTHERS_EXAMPLE) }
         if (PluginRoute.REMIND !in plugins) return routes
         check(LAST_TALK_TO_OTHERS_EXAMPLE in routes)
         return routes

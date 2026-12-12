@@ -35,6 +35,10 @@
          without Wi-Fi; media sync and live preview check for it (network/DeviceWifi). -->
     <uses-feature android:name="android.hardware.wifi" android:required="false" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Grum fork: restored. The battery-optimization guide and background foreground-service
+         starts depend on it; without it Samsung/Android battery management can kill the app
+         in the background and drop the glasses BLE link (disconnect/reconnect loop). -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />

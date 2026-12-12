@@ -34,6 +34,25 @@ import com.fersaiyan.cyanbridge.localmodels.residency.ResidencyEvent
  * - One notification: questions and Live post under this service's id while it runs (SharedForegroundNotification).
  */
 class GlassesConnectionService : Service() {
+    // Grum fork: partial wake lock while the glasses link is up. The foreground service keeps the
+    // process important, but on Samsung devices CPU sleep between BLE events can still stall the
+    // vendor SDK's callbacks and look like a disconnect/reconnect loop with the screen off.
+    private var wakeLock: PowerManager.WakeLock? = null
+
+    private fun acquireWakeLock() {
+        if (wakeLock?.isHeld == true) return
+        wakeLock = runCatching {
+            getSystemService(PowerManager::class.java)
+                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "grumglasses:glasses-link")
+                .apply { setReferenceCounted(false); acquire() }
+        }.onFailure { Log.w(TAG, "Wake lock refused", it) }.getOrNull()
+    }
+
+    private fun releaseWakeLock() {
+        runCatching { wakeLock?.takeIf { it.isHeld }?.release() }
+        wakeLock = null
+    }
+
     override fun onCreate() {
         super.onCreate()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -64,6 +83,7 @@ class GlassesConnectionService : Service() {
     }
 
     override fun onDestroy() {
+        releaseWakeLock()
         foreground = false
         val others = SharedForegroundNotification.onStopped(SERVICE)
         if (others.isNotEmpty()) Log.i(TAG, "Notification stays with $others")
@@ -81,6 +101,7 @@ class GlassesConnectionService : Service() {
         val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE else 0
         return runCatching { ServiceCompat.startForeground(this, id, notification, type) }
             .onSuccess {
+                acquireWakeLock()
                 foreground = true
                 notificationId = id
                 lastRefusal = null
@@ -100,6 +121,7 @@ class GlassesConnectionService : Service() {
 
     private fun stopNow(reason: String) {
         Log.i(TAG, "Stopping the glasses foreground service ($reason)")
+        releaseWakeLock()
         foreground = false
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()

@@ -275,7 +275,7 @@ internal class AssistantProviderQueries(
             decisionRoutes = if (decisionRoutes) {
                 val setup = SpokenSystemTurnPrimer.currentSetup(ctx)
                 SpokenSystemTurnPrimer.noteUsed(setup)
-                ImageQuestionDefaults.spokenDecisionRoutes(phoneTasks = setup.phoneTasks, plugins = setup.plugins)
+                ImageQuestionDefaults.spokenDecisionRoutes(phoneTasks = setup.phoneTasks, plugins = setup.plugins, liveRoute = setup.liveRoute)
             } else {
                 null
             },
