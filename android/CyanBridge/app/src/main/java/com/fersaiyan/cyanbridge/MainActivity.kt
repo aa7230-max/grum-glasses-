@@ -1238,16 +1238,8 @@ class MainActivity : AppCompatActivity() {
             requestBluetoothPermission(this, BluetoothPermissionCallback())
         }
 
-        // Check for Overlay permission needed for background launch
-        if (isAiHijackEnabled && !Settings.canDrawOverlays(this) && !overlayPermissionPromptShown) {
-            overlayPermissionPromptShown = true
-            val intent = Intent(
-                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                Uri.parse("package:$packageName")
-            )
-            startActivityForResult(intent, 1234)
-            Toast.makeText(this, "Please enable Overlay permission for background AI", Toast.LENGTH_LONG).show()
-        }
+        // Grum fork: SYSTEM_ALERT_WINDOW is removed from AndroidManifest, so do not send the user
+        // to an empty "Appear on top" settings screen where this app does not even exist.
 
         refreshAiQueryButtonsState()
         refreshGeminiLiveImageDelay()
