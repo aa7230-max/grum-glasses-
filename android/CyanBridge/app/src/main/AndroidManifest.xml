@@ -2,9 +2,21 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- Grum fork: overlay, notification-listener, calendar/alarm and other high-risk
-         permissions removed so Samsung does not hard-block sideload installation.
-         Glasses features (Bluetooth, Wi-Fi, mic, camera, media sync) are unaffected. -->
+    <!-- Grum fork: overlay, notification-listener and other high-risk permissions removed so Samsung does not
+         hard-block sideload installation. Glasses features (Bluetooth, Wi-Fi, mic, camera, media sync) are unaffected. -->
+
+    <!-- 구름 안경 2단계: the glasses can put a schedule in the phone's own calendar (구름 서버 화면에서 묻고
+         허락받은 뒤에만 쓴다). Both are asked for at runtime; without them the tool answers "권한이 없어요". -->
+    <uses-permission android:name="android.permission.READ_CALENDAR" />
+    <uses-permission android:name="android.permission.WRITE_CALENDAR" />
+
+    <!-- 구름 안경 브리지: the permission an app needs to receive this app's glasses state, photo and question
+         (docs/GLASS_BRIDGE_API.md). A normal permission: an outside app gets it by declaring the same line. -->
+    <permission
+        android:name="com.seacat.grumeyes.permission.GLASS_BRIDGE"
+        android:label="구름 안경 브리지"
+        android:protectionLevel="normal" />
+    <uses-permission android:name="com.seacat.grumeyes.permission.GLASS_BRIDGE" />
 
     <!-- Remind Me: alarms and timers in the Clock app, exact reminders, events in the user's calendar. -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
@@ -46,6 +58,15 @@
 
     <!-- Narrow package visibility replaces QUERY_ALL_PACKAGES. -->
     <queries>
+        <!-- 구름 라이브 open_phone_app: any app with a launcher icon can be opened by name (no QUERY_ALL_PACKAGES). -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="market" />
+        </intent>
         <!-- Grum fork: the 구름 안경 home opens 구름앱 from its app shelf. -->
         <package android:name="com.seacat.clover" />
         <intent>
@@ -192,5 +213,13 @@
         <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.fileprovider" android:exported="false" android:grantUriPermissions="true">
             <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/file_paths" />
         </provider>
+        <!-- 구름 안경 브리지 (docs/GLASS_BRIDGE_API.md): the glasses' state JSON and last photo, readable only by an
+             app holding com.seacat.grumeyes.permission.GLASS_BRIDGE. The authority is the app id on purpose, so a
+             new app can hardcode it. -->
+        <provider
+            android:name=".grum.GrumGlassBridgeProvider"
+            android:authorities="com.seacat.grumeyes.bridge"
+            android:exported="true"
+            android:readPermission="com.seacat.grumeyes.permission.GLASS_BRIDGE" />
     </application>
 </manifest>

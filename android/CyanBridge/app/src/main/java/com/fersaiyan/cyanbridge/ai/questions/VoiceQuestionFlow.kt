@@ -164,6 +164,9 @@ internal class VoiceQuestionFlow(
                 return
             }
 
+            // 구름 안경 브리지: other apps the owner builds can hear each glasses question (docs/GLASS_BRIDGE_API.md).
+            runCatching { com.fersaiyan.cyanbridge.grum.GrumGlassBridge.publishQuestion(context, prompt) }
+
             Toast.makeText(context, "Asking: $prompt", Toast.LENGTH_SHORT).show()
 
             env.scope.launch(Dispatchers.IO) {

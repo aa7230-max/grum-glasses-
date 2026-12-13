@@ -1530,6 +1530,11 @@ class MainActivity : AppCompatActivity() {
 
     /** Grum fork: a slot on the 구름 안경 home's app shelf. */
     private fun openGrumApp(app: com.fersaiyan.cyanbridge.shared.ui.grum.GrumAppSlot) {
+        // 구름 안경: the server screen is this app's own (not a package on the phone).
+        if (app.id == "grum-server") {
+            startActivity(com.fersaiyan.cyanbridge.ui.nav.AppRoute.GRUM_SERVER.intent(this))
+            return
+        }
         val destination = com.fersaiyan.cyanbridge.shared.ui.grum.engineDestinationOf(app)
         if (destination != null) {
             navigateToDestination(destination)

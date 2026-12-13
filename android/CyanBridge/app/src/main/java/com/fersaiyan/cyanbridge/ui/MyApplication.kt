@@ -82,6 +82,10 @@ class MyApplication : Application(){
         ProductAnalyticsLifecycle.register(this)
         // Test flag (perf/model-residency, off by default): keep the local model loaded while a question is likely.
         com.fersaiyan.cyanbridge.localmodels.residency.ModelResidency.install(this)
+        // 구름 안경: the home's AI chip is the stored truth, so the engine routing is matched to it once per process.
+        runCatching { com.fersaiyan.cyanbridge.grum.GrumAiMode.apply(this) }
+        // The glasses bridge follows the link for the whole process (docs/GLASS_BRIDGE_API.md).
+        runCatching { com.fersaiyan.cyanbridge.grum.GrumGlassBridge.start(this) }
         // A preparation deferred because another model was loaded runs once that one is unloaded (app visible).
         com.fersaiyan.cyanbridge.localmodels.session.LocalChatSessionManager.modelUnloadedListener = {
             com.fersaiyan.cyanbridge.localmodels.readiness.LocalModelReadinessMonitor.onModelUnloaded(this)

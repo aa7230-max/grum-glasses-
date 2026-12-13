@@ -3,9 +3,9 @@
 규칙은 `CLAUDE.md`. 새 기록은 **최근 기록** 맨 위에 날짜·시간과 함께 추가하고, 오래된 기록은 그대로 아래로 내려 주세요.
 자세한 변경 내역은 `GRUM_FORK.md`.
 
-## 지금 상태 (2026-12-13 13:00)
+## 지금 상태 (2026-12-13 14:4x)
 
-- 앱: 구름 안경 `com.seacat.grumeyes` 1.0.1 (main `f70eb61`), 예전 "구름 글라스"(`com.seacat.grumglasses`)와는 별도 앱.
+- 앱: 구름 안경 `com.seacat.grumeyes` 1.0.2 (main `dev/pickle-remodel` 머지 뒤), 예전 "구름 글라스"(`com.seacat.grumglasses`)와는 별도 앱.
 - 설치: 삼성 기기가 직접 설치를 "악성 앱 의심"으로 막음 → 무선 디버깅 ADB로만 설치. `tools/grum-update.sh`가 최신 빌드를 받아 설치.
 - 기기: 승룡님 폰 SM-F966N, 안경 SKY AI Glasses A1(AG-A1).
 - 첫 화면: 연결 카드(연결됨/연결 중/찾는 중/끊김, 다시 연결·안경 찾기), AI 칩 3개(구름이·제미나이·스카이 기본),
@@ -37,6 +37,20 @@
 - 같은 안경에 앱 둘(HeyCyan·예전 구름 글라스·구름 안경)이 붙으면 서로 끊는다.
 
 ## 최근 기록
+
+### 2026-12-13 14:4x · 피클 · 2단계 — 1단계 도구 연결 · 폰 도구 · 안경 브리지 · 구름 서버 화면 (1.0.2)
+- **왜**: 승룡님 "1단계 서버 도구를 앱에 연결하고, 앱 뼈대를 깔끔하게 리모델링" (clover PR #293 뒤 2단계). 무료·비밀값 없음 그대로.
+- **새 파일**: `ai/live/GrumLocalTools.kt`(폰 도구 4개) · `grum/GrumPhoneCalendar.kt`(CalendarContract 읽기/쓰기) · `grum/GrumGlassBridge.kt`(브리지+provider+client) · `grum/GrumServerDestination.kt` · `shared/ui/grum/GrumServerScreen.kt` · `docs/GLASS_BRIDGE_API.md`.
+- **1단계 도구 연결**: `GrumLive.SERVER_TOOLS`에 `calc_math`·`list_notes`·`add_note`·`add_schedule` 추가. `GeminiLiveForegroundService.liveTools()`가 구름이일 때 서버 도구 + 폰 도구 이름을 넣고, `onToolCall`이 `GrumLocalTools`를 IO에서 실행한다(전에는 `Unknown tool`).
+- **폰 도구**: ① `open_phone_app` — 런처 앱 전체(매니페스트 `<queries>`에 MAIN/LAUNCHER 추가, QUERY_ALL_PACKAGES 없이) 이름 매칭 + 카카오톡·유튜브·삼성노트 등 별칭표, 전화·설정·카메라는 인텐트. ② `save_samsung_memo` — 클립보드를 먼저 채우고 삼성 노트로 `ACTION_SEND`(패키지 지정), 안 되면 노트를 열어 붙여넣게 함. ③ `add_calendar_event`/`list_calendar_events` — 폰 캘린더.
+- **캘린더 권한**: 매니페스트에 `READ_CALENDAR`/`WRITE_CALENDAR`가 아예 없어서 Remind Me 캘린더도 실기기에서 못 썼다 → 추가. 구름 서버 화면에 "캘린더 허용" 버튼. **주의**: 서버 setup은 아직 `add_calendar_event`를 선언하지 않아 말로는 아직 안 불린다. 서버(`clover` `glasslive.js`)에 선언 두 줄을 더하면 바로 동작(폰 쪽은 이미 준비됨).
+- **안경 브리지**(`docs/GLASS_BRIDGE_API.md`): `ACTION_STATE`·`ACTION_PHOTO`·`ACTION_QUESTION` 방송 + `content://com.seacat.grumeyes.bridge/state|photo`. `GrumGlassBridgeClient`(같은 파일)가 받는 쪽. `com.seacat.grumeyes.permission.GLASS_BRIDGE`(normal) 선언한 앱만 받는다. 보내는 곳: `MyApplication.onCreate`(연결 상태), `GlassesMediaLibrary.saveJpegToGallery`(사진), `VoiceQuestionFlow.processVoicePrompt`(질문 글). 사진은 캐시에 12MB까지만 복사.
+- **화면**: 앱 칸 맨 위·설정 맨 앞에 "구름 서버"(주소·열쇠·모델, 원클릭 연결 테스트=GET /v1/models, 현재 상태, 최신 빌드 확인=GitHub Actions API, 캘린더 권한). 설정에서 구름 안경일 때 기억 보관함·대화 기록·ChatGPT/Claude 가져오기·접근성·지원/FAQ·광고 카드·모양 카드를 숨김(원래 CyanBridge 화면은 엔진 설정 뒤 그대로).
+- **3 AI**: `GrumAiMode.apply`를 앱 시작 때도 실행해 저장된 칩과 엔진 라우팅이 어긋나지 않게 함(구름이=원격 ON, 제미나이=PHONE_ASSISTANT+원격 OFF, 스카이=원격 OFF).
+- **버전**: versionCode 2→3, versionName 1.0.1→**1.0.2**.
+- **빌드**: `dev/pickle-remodel` `Build Grum Glasses APK` 성공(run 49069346083). 첫 시도는 Kotlin 오류 3건(`PackageManager.packageName`, `$days일` 보간, `StateFlow.distinctUntilChanged` deprecation=error)으로 실패해 고침.
+- **`/v1/glasses/config`는 못 씀**: clover에서 APP_TOKEN으로 잠겨 있고 응답에 열쇠까지 들어 있어 안경 앱(글래스 열쇠)으로는 부를 수 없다. 대신 기본 주소가 이미 채워지고 "연결 테스트"가 `GET /v1/models`로 확인한다.
+- **실기기 확인 필요**: ① "카카오톡 열어 줘"·"삼성 메모에 적어 줘" ② 안경으로 회로를 비추고 "풀어 줘" → calc_math 값·단위 ③ "노트 스페이스에 적어 줘" → 구름앱 노트 ④ "내일 3시 치과 등록" → 되읽은 뒤 등록 ⑤ 설정 → 구름 서버에서 연결 테스트 초록 ⑥ 앱 칸 "구름 서버"·업데이트 확인이 최신 빌드를 보는지.
 
 ### 2026-12-13 13:00 · Claude · 공동 작업 환경
 - `CLAUDE.md`(세 AI 공통 규칙), `HANDOFF.md`(이 파일) 추가.

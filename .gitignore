@@ -199,3 +199,7 @@ worklog.md
 /android/CyanBridge/docs/TUNEBUDS_MEDIA_COMMAND_AUDIT.md
 /android/CyanBridge/docs/HEYCYAN_BLE_PHOTO_ISSUE_23_AUDIT.md
 /docs/EMULATOR_RETENTION.md
+
+# Gradle/JVM crash logs from local attempts
+hs_err_pid*.log
+replay_pid*.log

@@ -261,6 +261,13 @@ class SettingsDestination : NavScreen(), SettingsScreenActions {
             mediaSyncFlowAvailable = true,
             mediaSyncFlow = AppPrefs.Main.mediaSyncFlow[this],
             glassesControlsAvailable = true,
+            grumServer = com.fersaiyan.cyanbridge.shared.ui.grum.GrumServerUiState(
+                baseUrl = com.fersaiyan.cyanbridge.localmodels.remote.RemoteOpenAiPrefs.getBaseUrl(this),
+                keyStored = com.fersaiyan.cyanbridge.localmodels.remote.RemoteOpenAiPrefs.getApiKey(this).isNotBlank(),
+                model = com.fersaiyan.cyanbridge.localmodels.remote.RemoteOpenAiPrefs.getModel(this).ifBlank { "grum" },
+                aiChoice = com.fersaiyan.cyanbridge.grum.GrumAiMode.choice(this),
+                liveReady = com.fersaiyan.cyanbridge.ai.live.GrumLive.active(this),
+            ),
         )
     }
 
@@ -342,6 +349,10 @@ class SettingsDestination : NavScreen(), SettingsScreenActions {
 
     override fun openGlassesControls() {
         startActivity(AppRoute.GLASSES_CONTROLS.intent(this))
+    }
+
+    override fun openGrumServer() {
+        startActivity(AppRoute.GRUM_SERVER.intent(this))
     }
 
     override fun openAppLanguageSelection() {
