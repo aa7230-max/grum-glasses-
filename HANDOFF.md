@@ -5,7 +5,7 @@
 
 ## 지금 상태 (2026-12-13 14:4x)
 
-- 앱: 구름 안경 `com.seacat.grumeyes` 1.0.2 (main `dev/pickle-remodel` 머지 뒤), 예전 "구름 글라스"(`com.seacat.grumglasses`)와는 별도 앱.
+- 앱: 구름 안경 `com.seacat.grumeyes` 1.0.2 (versionCode 3, main `f6f8b72`), 예전 "구름 글라스"(`com.seacat.grumglasses`)와는 별도 앱.
 - 설치: 삼성 기기가 직접 설치를 "악성 앱 의심"으로 막음 → 무선 디버깅 ADB로만 설치. `tools/grum-update.sh`가 최신 빌드를 받아 설치.
 - 기기: 승룡님 폰 SM-F966N, 안경 SKY AI Glasses A1(AG-A1).
 - 첫 화면: 연결 카드(연결됨/연결 중/찾는 중/끊김, 다시 연결·안경 찾기), AI 칩 3개(구름이·제미나이·스카이 기본),
@@ -48,7 +48,7 @@
 - **화면**: 앱 칸 맨 위·설정 맨 앞에 "구름 서버"(주소·열쇠·모델, 원클릭 연결 테스트=GET /v1/models, 현재 상태, 최신 빌드 확인=GitHub Actions API, 캘린더 권한). 설정에서 구름 안경일 때 기억 보관함·대화 기록·ChatGPT/Claude 가져오기·접근성·지원/FAQ·광고 카드·모양 카드를 숨김(원래 CyanBridge 화면은 엔진 설정 뒤 그대로).
 - **3 AI**: `GrumAiMode.apply`를 앱 시작 때도 실행해 저장된 칩과 엔진 라우팅이 어긋나지 않게 함(구름이=원격 ON, 제미나이=PHONE_ASSISTANT+원격 OFF, 스카이=원격 OFF).
 - **버전**: versionCode 2→3, versionName 1.0.1→**1.0.2**.
-- **빌드**: `dev/pickle-remodel` `Build Grum Glasses APK` 성공(run 49069346083). 첫 시도는 Kotlin 오류 3건(`PackageManager.packageName`, `$days일` 보간, `StateFlow.distinctUntilChanged` deprecation=error)으로 실패해 고침.
+- **빌드**: `dev/pickle-remodel` `Build Grum Glasses APK` 성공(run 49069346083) → main 머지 `f6f8b72`, main 빌드 성공(run 49070952280, 아티팩트 `grum-eyes-apk` 74MB). 첫 시도는 Kotlin 오류 3건(`PackageManager.packageName`, `$days일` 보간, `StateFlow.distinctUntilChanged` deprecation=error)으로 실패해 고침. 워크플로에 "Report APK identity" 단계(빌드 로그에 versionName·캘린더 권한·브리지 provider 확인) 추가.
 - **`/v1/glasses/config`는 못 씀**: clover에서 APP_TOKEN으로 잠겨 있고 응답에 열쇠까지 들어 있어 안경 앱(글래스 열쇠)으로는 부를 수 없다. 대신 기본 주소가 이미 채워지고 "연결 테스트"가 `GET /v1/models`로 확인한다.
 - **실기기 확인 필요**: ① "카카오톡 열어 줘"·"삼성 메모에 적어 줘" ② 안경으로 회로를 비추고 "풀어 줘" → calc_math 값·단위 ③ "노트 스페이스에 적어 줘" → 구름앱 노트 ④ "내일 3시 치과 등록" → 되읽은 뒤 등록 ⑤ 설정 → 구름 서버에서 연결 테스트 초록 ⑥ 앱 칸 "구름 서버"·업데이트 확인이 최신 빌드를 보는지.
 
