@@ -334,15 +334,13 @@ fun SettingsScreen(
                     )
                 }
             }
-            if (!grumMinimal) {
-                item {
-                    ExpandableSectionCard(
-                        title = stringResource(Res.string.settings_custom_ai_provider),
-                        expanded = SettingsSection.AI_AUTOMATION in expandedSections,
-                        onToggle = { onToggleSection(SettingsSection.AI_AUTOMATION) },
-                    ) {
-                        AiAutomationContent(state, actions)
-                    }
+            item {
+                ExpandableSectionCard(
+                    title = if (grumMinimal) "AI·구름 서버 설정" else stringResource(Res.string.settings_custom_ai_provider),
+                    expanded = SettingsSection.AI_AUTOMATION in expandedSections,
+                    onToggle = { onToggleSection(SettingsSection.AI_AUTOMATION) },
+                ) {
+                    AiAutomationContent(state, actions, minimal = grumMinimal)
                 }
             }
             if (voiceShortcuts != null) {
@@ -589,7 +587,25 @@ private fun QuickActionCard(
 
 @OptIn(ExperimentalResourceApi::class)
 @Composable
-private fun AiAutomationContent(state: SettingsUiState, actions: SettingsScreenActions) {
+private fun AiAutomationContent(state: SettingsUiState, actions: SettingsScreenActions, minimal: Boolean = false) {
+    if (minimal) {
+        // 구름 안경: the first screen's chips pick the AI, so no provider radios and no Tasker here — only the
+        // server/key (and on-device model) entry those chips depend on.
+        Text(
+            "쓰는 AI는 첫 화면의 칩에서 골라요. 구름 서버 주소와 열쇠, 폰에 받은 모델은 여기서 넣어요.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        OutlinedButton(
+            onClick = actions::openLocalModels,
+            modifier = Modifier.fillMaxWidth().testTag("settings_local_models"),
+            shapes = ButtonDefaults.shapes(),
+        ) {
+            Text(stringResource(Res.string.settings_configure_local_models))
+        }
+        QuestionRoutingContent(state, actions)
+        return
+    }
     Text(
         stringResource(
             if (AgentProviderType.TASKER in state.availableProviders) {
