@@ -65,3 +65,5 @@ Worker Secret `GLASSES_API_KEY` 등록이 필요합니다 (값은 앱 설정에�
 - CyanBridge 대시보드는 지우지 않고 오른쪽 위 "엔진 설정"으로만 연다(뒤로 가기로 돌아옴). 연결·라이브·동기화 엔진은 그대로.
 - 앱 칸: 구름앱 열기(com.seacat.clover), 안경 앱 모음(플러그인), 대화 기록, 사진·영상, AI·구름 서버 설정.
   새 앱은 `defaultGrumApps()`에 한 줄 추가하면 된다(패키지 이름을 id로 쓰면 그 앱을 연다).
+- 색: 기본 강조색을 CyanBridge 청록에서 구름 하늘색(`AccentProfiles.GRUM_ID`)으로. 엔진 화면도 같은 색을 따른다.
+- 연결: 자동 재연결 간격 최대 60초 → 15초 (`AutoPairManager`). 홈에 "다시 연결"과 "안경 찾기"(처음 연결·다른 안경).

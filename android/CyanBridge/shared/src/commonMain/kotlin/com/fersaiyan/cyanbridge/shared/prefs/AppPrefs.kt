@@ -69,7 +69,7 @@ object AppPrefs {
 
     object Appearance : PrefsFile("appearance_settings", iosName = "cyanbridge_appearance") {
         val themeMode = string("theme_mode", ThemeMode.SYSTEM.name)
-        val accentProfile = string("accent_profile", AccentProfiles.CYAN_ID)
+        val accentProfile = string("accent_profile", AccentProfiles.GRUM_ID)
         val dynamicColor = boolean("dynamic_color", false)
         val highContrast = boolean("high_contrast", false)
     }

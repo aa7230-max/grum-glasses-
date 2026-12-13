@@ -150,11 +150,19 @@ private fun StatusCard(
                 )
             }
             if (!connected && !connecting) {
-                FilledTonalButton(
-                    onClick = { onAction(GlassesDashboardAction.Reconnect) },
-                    shapes = ButtonDefaults.shapes(),
-                    modifier = Modifier.heightIn(min = 48.dp),
-                ) { Text("다시 연결") }
+                Column(horizontalAlignment = Alignment.End) {
+                    FilledTonalButton(
+                        onClick = { onAction(GlassesDashboardAction.Reconnect) },
+                        shapes = ButtonDefaults.shapes(),
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) { Text("다시 연결") }
+                    // First pairing, or a different pair of glasses.
+                    TextButton(
+                        onClick = { onAction(GlassesDashboardAction.Scan) },
+                        shapes = ButtonDefaults.shapes(),
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) { Text("안경 찾기") }
+                }
             }
         }
     }

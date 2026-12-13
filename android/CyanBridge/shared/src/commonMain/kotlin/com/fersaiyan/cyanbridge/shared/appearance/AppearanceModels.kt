@@ -8,7 +8,7 @@ enum class ThemeMode {
 
 data class AppearanceSettings(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
-    val accentProfileId: String = AccentProfiles.CYAN_ID,
+    val accentProfileId: String = AccentProfiles.GRUM_ID,
     val useDynamicColor: Boolean = false,
     val highContrast: Boolean = false,
 )
@@ -32,8 +32,26 @@ data class AccentProfile(
 
 object AccentProfiles {
     const val CYAN_ID = "cyan"
+    /** Grum fork: 구름 안경's own sky blue, the default accent. */
+    const val GRUM_ID = "grum"
 
     val all = listOf(
+        AccentProfile(
+            id = GRUM_ID,
+            label = "구름",
+            lightPrimaryArgb = 0xFF3A5BA9,
+            lightContainerArgb = 0xFFDCE4FF,
+            lightSecondaryArgb = 0xFF5A6078,
+            lightSecondaryContainerArgb = 0xFFE0E3F8,
+            lightTertiaryArgb = 0xFF7A5A86,
+            lightTertiaryContainerArgb = 0xFFFAD8FF,
+            darkPrimaryArgb = 0xFFB4C5FF,
+            darkContainerArgb = 0xFF20428F,
+            darkSecondaryArgb = 0xFFC3C6DD,
+            darkSecondaryContainerArgb = 0xFF434A60,
+            darkTertiaryArgb = 0xFFE7BDF0,
+            darkTertiaryContainerArgb = 0xFF60426C,
+        ),
         AccentProfile(
             id = CYAN_ID,
             label = "Cyan",

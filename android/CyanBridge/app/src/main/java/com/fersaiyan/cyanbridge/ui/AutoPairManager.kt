@@ -148,7 +148,8 @@ object AutoPairManager {
                 }
 
                 delay(backoffMs)
-                backoffMs = (backoffMs * 2).coerceAtMost(60_000L)
+                // Grum fork: retry at least every 15 s so the glasses come back quickly after a drop.
+                backoffMs = (backoffMs * 2).coerceAtMost(15_000L)
             }
         }
     }
