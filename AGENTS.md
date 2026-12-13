@@ -1,3 +1,6 @@
+> **구름 안경 작업자에게:** 이 저장소의 공통 규칙은 `CLAUDE.md`, 현재 상태와 인수인계는 `HANDOFF.md`에 있습니다. 먼저 읽어 주세요.
+> 아래 내용은 원래 CyanBridge 개발자의 메모라 프로토콜 참고용입니다.
+
 # AGENTS.md - HeyCyanSmartGlassesSDK
 
 ## Purpose

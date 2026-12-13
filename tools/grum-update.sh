@@ -3,6 +3,7 @@
 # 미리: 무선 디버깅 켜기. 페어링은 처음 한 번만 (adb pair localhost:포트 코드).
 # 쓰는 법: bash grum-update.sh          (연결 포트를 자동으로 찾아요)
 #          bash grum-update.sh 41234    (찾지 못하면 무선 디버깅 첫 화면의 포트를 넣어요)
+# 시험 브랜치 빌드: BRANCH=dev/muse-home-ui bash grum-update.sh  (기본은 main)
 set -euo pipefail
 REPO="aa7230-max/grum-glasses-"
 ART="grum-eyes-apk"
@@ -18,8 +19,9 @@ if ! adb devices | grep -qw device; then
   adb connect "localhost:$PORT"
 fi
 
-RUN=$(gh run list -R "$REPO" -w "Build Grum Glasses APK" -s success -L 1 --json databaseId --jq '.[0].databaseId')
-echo "최신 성공 빌드: $RUN"
+BRANCH="${BRANCH:-main}"
+RUN=$(gh run list -R "$REPO" -w "Build Grum Glasses APK" -b "$BRANCH" -s success -L 1 --json databaseId --jq '.[0].databaseId')
+echo "$BRANCH 최신 성공 빌드: $RUN"
 rm -rf "$DIR"
 gh run download "$RUN" -R "$REPO" -n "$ART" -D "$DIR"
 adb install -r "$DIR"/*.apk
