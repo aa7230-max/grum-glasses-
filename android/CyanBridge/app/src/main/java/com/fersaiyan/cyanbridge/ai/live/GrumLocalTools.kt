@@ -97,7 +97,7 @@ internal object GrumLocalTools {
 
         val launched = runCatching {
             // A stored name first: it answers with the owner's own icon label.
-            val apps = launcherApps(pm)
+            val apps = launcherApps(pm, context.packageName)
             val byLabel = apps.firstOrNull { normalize(it.first) == wanted }
                 ?: apps.firstOrNull { normalize(it.first).startsWith(wanted) }
                 ?: apps.filter { it.first.length >= 2 && wanted.contains(normalize(it.first)) }
@@ -127,12 +127,12 @@ internal object GrumLocalTools {
     }
 
     /** Every app with a launcher icon, as (label, package), excluding this app. */
-    private fun launcherApps(pm: PackageManager): List<Pair<String, String>> = runCatching {
+    private fun launcherApps(pm: PackageManager, selfPackage: String): List<Pair<String, String>> = runCatching {
         val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         pm.queryIntentActivities(intent, 0)
             .mapNotNull { info ->
                 val pkg = info.activityInfo?.packageName ?: return@mapNotNull null
-                if (pkg == pm.packageName) return@mapNotNull null
+                if (pkg == selfPackage) return@mapNotNull null
                 val label = runCatching { info.loadLabel(pm).toString() }.getOrNull() ?: return@mapNotNull null
                 label to pkg
             }
@@ -216,7 +216,7 @@ internal object GrumLocalTools {
         }
         val days = args.optInt("days", 7).coerceIn(1, 60)
         val events = GrumPhoneCalendar.upcoming(context, days)
-        if (events.isEmpty()) return JSONObject().put("result", "ok").put("events", org.json.JSONArray()).put("message", "앞으로 $days일 안에 일정이 없어요.")
+        if (events.isEmpty()) return JSONObject().put("result", "ok").put("events", org.json.JSONArray()).put("message", "앞으로 ${days}일 안에 일정이 없어요.")
         val out = org.json.JSONArray()
         events.forEach { e ->
             out.put(

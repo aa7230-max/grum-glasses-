@@ -16,7 +16,6 @@ import com.fersaiyan.cyanbridge.glasses.GlassesLinkState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.io.Closeable
@@ -81,7 +80,7 @@ object GrumGlassBridge {
         if (!started.compareAndSet(false, true)) return
         val app = context.applicationContext
         scope.launch {
-            GlassesLinkState.connected.distinctUntilChanged().collect { connected ->
+            GlassesLinkState.connected.collect { connected ->
                 publishState(app, connected = connected)
             }
         }
