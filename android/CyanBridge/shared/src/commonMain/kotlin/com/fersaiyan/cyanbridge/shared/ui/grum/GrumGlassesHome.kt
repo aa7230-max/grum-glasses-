@@ -418,10 +418,11 @@ private fun AppShelf(apps: List<GrumAppSlot>, onOpenApp: (GrumAppSlot) -> Unit) 
  * New apps are added here (and in the host's [onOpenApp]).
  */
 fun defaultGrumApps(): List<GrumAppSlot> = listOf(
+    GrumAppSlot("grum-server", "구름 서버", "주소·열쇠·연결 테스트·업데이트"),
     GrumAppSlot("clover", "구름앱 열기", "대화 기록·구름이 방·구름 월드"),
     GrumAppSlot("chats", "안경 대화 기록", "안경으로 물어본 것과 답"),
     GrumAppSlot("media", "사진·영상·녹음", "안경에서 가져온 파일"),
-    GrumAppSlot("settings", "AI·구름 서버 설정", "구름 서버 주소·열쇠, 음성, 언어"),
+    GrumAppSlot("settings", "AI·구름 서버 설정", "구름 서버, 언어, 엔진 설정"),
 )
 
 /** Where a built-in shelf slot opens inside the engine; null for slots the host opens itself. */

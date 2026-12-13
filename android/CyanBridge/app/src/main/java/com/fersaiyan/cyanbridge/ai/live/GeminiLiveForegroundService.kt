@@ -473,6 +473,12 @@ class GeminiLiveForegroundService : Service(), GeminiLiveClient.Listener {
         if (com.fersaiyan.cyanbridge.localagent.LocalAgentController.unavailableReason(this@GeminiLiveForegroundService) == null) {
             add(GeminiLiveTools.PHONE_TASK)
         }
+        // 구름이: the server's setup already declares these, and the names here say which ones this app answers —
+        // the server runs [GrumLive.SERVER_TOOLS], the phone runs [GrumLocalTools.NAMES] (2026-12-13 2단계).
+        if (GrumLive.active(this@GeminiLiveForegroundService)) {
+            addAll(GrumLive.SERVER_TOOLS)
+            addAll(GrumLocalTools.NAMES)
+        }
     }
 
     override fun onToolCall(id: String, name: String, args: JSONObject) {
@@ -507,6 +513,15 @@ class GeminiLiveForegroundService : Service(), GeminiLiveClient.Listener {
                             }
                         }
                     }
+                }
+                in GrumLocalTools.NAMES -> {
+                    // Runs on the phone: apps, the clipboard, Samsung Notes, the calendar. Package queries and the
+                    // calendar provider are blocking, so they stay off the main thread.
+                    val app = applicationContext
+                    val reply = withContext(Dispatchers.IO) {
+                        runCatching { GrumLocalTools.handle(app, name, args) }.getOrNull()
+                    } ?: JSONObject().put("result", "unavailable").put("message", "지금은 이 기능을 쓸 수 없어요")
+                    client?.sendToolResponse(id, name, reply)
                 }
                 in GrumLive.SERVER_TOOLS -> {
                     // Grum fork: memory, schedule, status and web search run on the Grum server.

@@ -30,6 +30,7 @@ import com.fersaiyan.cyanbridge.ui.recordings.SyncedMediaGalleryDestination
 import com.fersaiyan.cyanbridge.agent.ProSubscriptionDestination
 import com.fersaiyan.cyanbridge.agent.ProSubscriptionSettingsDestination
 import com.fersaiyan.cyanbridge.agent.LocalModelsConfigureDestination
+import com.fersaiyan.cyanbridge.grum.GrumServerDestination
 import com.fersaiyan.cyanbridge.ai.live.GeminiLiveDestination
 import com.fersaiyan.cyanbridge.ui.DeviceBindDestination
 import com.fersaiyan.cyanbridge.ui.MetaPairingDestination
@@ -94,6 +95,8 @@ enum class AppRoute(
     PRO_SUBSCRIPTION(labelText = "Pro Subscription"),
     PRO_SUBSCRIPTION_SETTINGS(labelText = "Pro Subscription Settings"),
     LOCAL_MODELS(labelText = "Configure Local Models"),
+    /** 구름 안경: 서버 주소·열쇠·연결 테스트·현재 상태 (구름 라이브와 도구가 여기 설정을 쓴다). */
+    GRUM_SERVER(labelText = "구름 서버"),
     GEMINI_LIVE(labelText = "Gemini Live Preview"),
     DEVICE_BIND,
     META_PAIRING(labelRes = R.string.meta_pairing_title, singleTask = true),
@@ -146,6 +149,7 @@ enum class AppRoute(
         PRO_SUBSCRIPTION -> ProSubscriptionDestination()
         PRO_SUBSCRIPTION_SETTINGS -> ProSubscriptionSettingsDestination()
         LOCAL_MODELS -> LocalModelsConfigureDestination()
+        GRUM_SERVER -> GrumServerDestination()
         GEMINI_LIVE -> GeminiLiveDestination()
         DEVICE_BIND -> DeviceBindDestination()
         META_PAIRING -> MetaPairingDestination()

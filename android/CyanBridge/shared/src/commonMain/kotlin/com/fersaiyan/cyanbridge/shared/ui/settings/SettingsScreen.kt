@@ -84,6 +84,8 @@ import com.fersaiyan.cyanbridge.shared.ui.components.ExpandableSectionCard
 import com.fersaiyan.cyanbridge.shared.ui.localizedDestinationLabel
 import com.fersaiyan.cyanbridge.shared.ui.localizedProviderLabel
 import com.fersaiyan.cyanbridge.shared.ui.localizedLanguageLabel
+import com.fersaiyan.cyanbridge.shared.ui.grum.GrumServerSummaryCard
+import com.fersaiyan.cyanbridge.shared.ui.grum.GrumServerUiState
 
 data class SettingsUiState(
     val isProSubscribed: Boolean = false,
@@ -137,6 +139,8 @@ data class SettingsUiState(
     val mediaSyncFlow: GlassesSyncFlow? = null,
     /** The glasses controls guide (Android-only for now); hosts without it leave this false. */
     val glassesControlsAvailable: Boolean = false,
+    /** 구름 안경: what the 구름 서버 card says (address kept, key stored, 구름이 ready). */
+    val grumServer: GrumServerUiState = GrumServerUiState(),
 )
 
 /** Platform-owned effects stay in the platform layer; this composable only renders state and dispatches intent. */
@@ -177,6 +181,9 @@ interface SettingsScreenActions {
     fun setVisionAssistanceEnabled(enabled: Boolean) = Unit
     fun setMediaSyncFlow(flow: GlassesSyncFlow?) = Unit
     fun openGlassesControls() = Unit
+
+    /** 구름 안경: addresses the 구름 서버 screen (address, key, connection test, update check). */
+    fun openGrumServer() = Unit
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalResourceApi::class)
@@ -236,7 +243,13 @@ fun SettingsScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            if (!accessible && !state.visionAssistanceEnabled) {
+            if (grumMinimal) {
+                // 구름 안경: the server is the first thing on the screen — address, key, one-tap test, current state.
+                item {
+                    GrumServerSummaryCard(state = state.grumServer, onOpen = actions::openGrumServer)
+                }
+            }
+            if (!grumMinimal && !accessible && !state.visionAssistanceEnabled) {
                 // First item, so a screen reader finds it at once; the app switches as soon as it is on.
                 item {
                     QuickActionCard(
@@ -276,7 +289,7 @@ fun SettingsScreen(
                     )
                 }
             }
-            item {
+            if (!grumMinimal) item {
                 QuickActionCard(
                     title = stringResource(Res.string.settings_appearance),
                     subtitle = stringResource(Res.string.settings_appearance_description),
@@ -297,8 +310,8 @@ fun SettingsScreen(
                     testTag = "settings_language",
                 )
             }
-            item { FollowUpsCard() }
-            if (state.mediaSyncFlowAvailable) {
+            if (!grumMinimal) item { FollowUpsCard() }
+            if (!grumMinimal && state.mediaSyncFlowAvailable) {
                 item {
                     var choosing by rememberSaveable { mutableStateOf(false) }
                     QuickActionCard(
@@ -346,6 +359,7 @@ fun SettingsScreen(
             if (voiceShortcuts != null) {
                 item { VoiceShortcutsSection(voiceShortcuts) }
             }
+            if (!grumMinimal) {
             item {
                 ExpandableSectionCard(
                     title = stringResource(Res.string.settings_memory_privacy),
@@ -399,10 +413,10 @@ fun SettingsScreen(
                     FaqContent()
                 }
             }
+            }
         }
     }
 }
-
 @Composable
 private fun MeetingRecordingBanner(
     source: CaptureSource?,
@@ -596,6 +610,13 @@ private fun AiAutomationContent(state: SettingsUiState, actions: SettingsScreenA
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        OutlinedButton(
+            onClick = actions::openGrumServer,
+            modifier = Modifier.fillMaxWidth().testTag("settings_grum_server"),
+            shapes = ButtonDefaults.shapes(),
+        ) {
+            Text("구름 서버 주소·열쇠 · 연결 테스트")
+        }
         OutlinedButton(
             onClick = actions::openLocalModels,
             modifier = Modifier.fillMaxWidth().testTag("settings_local_models"),

@@ -25,7 +25,16 @@ object GrumLive {
     private val JSON_TYPE = "application/json; charset=utf-8".toMediaType()
 
     /** Tools the Grum server runs for a glasses Live session (server allowlist: GLASS_LIVE_TOOLS). */
-    val SERVER_TOOLS = setOf("search_memory", "list_schedules", "self_check", "web_search")
+    val SERVER_TOOLS = setOf(
+        "search_memory",
+        "list_schedules",
+        "list_notes",
+        "add_note",
+        "add_schedule",
+        "calc_math",
+        "self_check",
+        "web_search",
+    )
 
     private val http: OkHttpClient by lazy {
         OkHttpClient.Builder()

@@ -195,6 +195,8 @@ internal class GlassesMediaLibrary(private val context: Context) {
                     )
                 }
 
+                // 구름 안경 브리지: a new glasses photo is announced (and copied) for other apps (docs/GLASS_BRIDGE_API.md).
+                com.fersaiyan.cyanbridge.grum.GrumGlassBridge.publishPhoto(context, uri, displayName, takenTimeMs)
                 GallerySaveResult(true, uri.toString(), bytes)
             } catch (e: Exception) {
                 resolver.delete(uri, null, null)
