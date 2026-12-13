@@ -819,9 +819,26 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    /** The glasses screen under the back stack, with the shared navigation shell. */
+    /** Grum fork: false shows the 구름 안경 home; true shows CyanBridge's original dashboard ("엔진 설정"). */
+    private var showEngineDashboard by mutableStateOf(false)
+
+    /** The glasses screen under the back stack: the 구름 안경 home, or the engine's dashboard. */
     @Composable
     private fun GlassesRoot(appearance: AppearanceSettings) {
+        if (!showEngineDashboard) {
+            com.fersaiyan.cyanbridge.shared.ui.grum.GrumGlassesHome(
+                state = dashboardState,
+                onAction = ::handleDashboardAction,
+                grumLiveReady = com.fersaiyan.cyanbridge.ai.live.GrumLive.active(this),
+                onTranslate = { com.fersaiyan.cyanbridge.plugins.handsfreetranslator.HandsFreeTranslatorService.start(this) },
+                apps = com.fersaiyan.cyanbridge.shared.ui.grum.defaultGrumApps(),
+                onOpenApp = ::openGrumApp,
+                onOpenEngine = { showEngineDashboard = true },
+            )
+            GlassesRootDialogs()
+            return
+        }
+        androidx.activity.compose.BackHandler { showEngineDashboard = false }
         CyanBridgeApp(
             dashboardState = dashboardState,
             onDashboardAction = ::handleDashboardAction,
@@ -857,6 +874,22 @@ class MainActivity : AppCompatActivity() {
                 )
             },
         )
+        GlassesRootDialogs()
+    }
+
+    /** Dialogs of the glasses screen, shown over the 구름 안경 home and the engine dashboard alike. */
+    @Composable
+    private fun GlassesRootDialogs() {
+        if (!showEngineDashboard && showDownloadFlowPicker) {
+            com.fersaiyan.cyanbridge.shared.ui.glasses.GlassesSyncFlowPickerDialog(
+                onDismissRequest = { showDownloadFlowPicker = false },
+                onFlowSelected = { flow ->
+                    showDownloadFlowPicker = false
+                    Log.i("DataDownload", "User selected sync flow: ${flow.label}")
+                    startDataDownload(flow)
+                },
+            )
+        }
         if (showOfficialHeyCyanWarningDialog) {
             OfficialHeyCyanWarningDialog(
                 onDismissRequest = { showOfficialHeyCyanWarningDialog = false },
@@ -1341,6 +1374,20 @@ class MainActivity : AppCompatActivity() {
 
     private fun refreshNativePluginShortcutState() {
         nativePluginShortcuts.refreshNativePluginShortcutState()
+    }
+
+    /** Grum fork: a slot on the 구름 안경 home's app shelf. */
+    private fun openGrumApp(app: com.fersaiyan.cyanbridge.shared.ui.grum.GrumAppSlot) {
+        val destination = com.fersaiyan.cyanbridge.shared.ui.grum.engineDestinationOf(app)
+        if (destination != null) {
+            navigateToDestination(destination)
+            return
+        }
+        // Another app on the phone: 구름앱 (com.seacat.clover) or one added later by its package name.
+        val pkg = if (app.id == "clover") "com.seacat.clover" else app.id
+        val launch = packageManager.getLaunchIntentForPackage(pkg)
+        if (launch != null) startActivity(launch)
+        else Toast.makeText(this, "${app.title}: 폰에 설치돼 있지 않아요", Toast.LENGTH_LONG).show()
     }
 
     private fun navigateToDestination(destination: AppDestination) {

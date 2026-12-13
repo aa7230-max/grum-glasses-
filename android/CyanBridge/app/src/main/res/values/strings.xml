@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">구름 글라스</string>
+    <string name="app_name">구름 안경</string>
     <string name="language_system_default">System default</string>
     <string name="language_selection_title">Choose app language</string>
     <string name="action_cancel">Cancel</string>

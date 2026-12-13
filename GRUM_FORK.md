@@ -56,3 +56,12 @@ Worker Secret `GLASSES_API_KEY` 등록이 필요합니다 (값은 앱 설정에�
 - "그냥 얘기하자", "라이브 켜줘" 같은 말은 다시 [live]로 가서 구름 라이브가 켜진다 (`SpokenSystemTurnPrimer`).
 - 영상: Live 비전 설정(사진 한 장 / 말할 때마다 사진 / 실시간 영상)은 기존 그대로 쓴다. 프레임은 폰→Gemini로 바로 가고 서버에 저장하지 않는다.
 - 서버 쪽: clover `server/src/glasslive.js` (+ `test-glasslive.mjs`).
+
+## 3.0.0-grum.4 (2026-12-13) — 구름 안경 (새 앱 화면)
+
+- 앱 이름 "구름 안경", 새 아이콘(안경 쓴 구름, `drawable/ic_grum_foreground.xml`).
+- 첫 화면을 새로 만든 `shared/ui/grum/GrumGlassesHome.kt`로 교체: 연결·배터리(끊기면 다시 연결),
+  큰 "구름이랑 라이브" 버튼, 사진·영상·녹음·번역, 안경 파일 가져오기, 앱 칸.
+- CyanBridge 대시보드는 지우지 않고 오른쪽 위 "엔진 설정"으로만 연다(뒤로 가기로 돌아옴). 연결·라이브·동기화 엔진은 그대로.
+- 앱 칸: 구름앱 열기(com.seacat.clover), 안경 앱 모음(플러그인), 대화 기록, 사진·영상, AI·구름 서버 설정.
+  새 앱은 `defaultGrumApps()`에 한 줄 추가하면 된다(패키지 이름을 id로 쓰면 그 앱을 연다).

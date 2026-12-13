@@ -46,6 +46,8 @@
 
     <!-- Narrow package visibility replaces QUERY_ALL_PACKAGES. -->
     <queries>
+        <!-- Grum fork: the 구름 안경 home opens 구름앱 from its app shelf. -->
+        <package android:name="com.seacat.clover" />
         <intent>
             <action android:name="android.intent.action.SET_ALARM" />
         </intent>
