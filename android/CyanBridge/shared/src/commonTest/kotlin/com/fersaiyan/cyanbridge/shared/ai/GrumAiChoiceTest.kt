@@ -1,0 +1,28 @@
+package com.fersaiyan.cyanbridge.shared.ai
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+/** The home screen's three AI chips: stored value round trip and what each one claims. */
+class GrumAiChoiceTest {
+    @Test
+    fun storedValueRoundTripsAndUnknownFallsBackToGrum() {
+        GrumAiChoice.entries.forEach { choice ->
+            assertEquals(choice, GrumAiChoice.fromWire(choice.wire), choice.wire)
+            assertEquals(choice, GrumAiChoice.fromWire(" ${choice.wire.uppercase()} "), choice.wire)
+        }
+        assertEquals(GrumAiChoice.GRUM, GrumAiChoice.fromWire(null))
+        assertEquals(GrumAiChoice.GRUM, GrumAiChoice.fromWire(""))
+        assertEquals(GrumAiChoice.GRUM, GrumAiChoice.fromWire("chatgpt"))
+    }
+
+    @Test
+    fun everyChoiceNamesItsOwnLiveButton() {
+        val labels = GrumAiChoice.entries.map { it.liveButtonLabel }
+        assertEquals(labels.size, labels.distinct().size)
+        assertTrue(labels.all { it.endsWith("라이브") })
+        assertEquals("구름이랑 라이브", GrumAiChoice.GRUM.liveButtonLabel)
+        assertEquals("제미나이랑 라이브", GrumAiChoice.GEMINI.liveButtonLabel)
+    }
+}

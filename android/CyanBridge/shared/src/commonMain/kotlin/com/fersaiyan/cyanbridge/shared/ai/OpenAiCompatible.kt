@@ -29,9 +29,10 @@ object OpenAiCompatible {
 
     /** [baseUrl] must already be validated; a bare host gets the usual /v1 prefix. */
     fun chatCompletionsUrl(baseUrl: String): String {
-        val clean = baseUrl.trim().trimEnd('/')
+        val pasted = baseUrl.trim().trimEnd('/')
+        if (pasted.endsWith("/chat/completions")) return pasted
+        val clean = serverBaseUrl(pasted)
         return when {
-            clean.endsWith("/chat/completions") -> clean
             clean.endsWith("/v1") -> "$clean/chat/completions"
             pathOf(clean).isBlank() -> "$clean/v1/chat/completions"
             else -> "$clean/chat/completions"
@@ -39,12 +40,27 @@ object OpenAiCompatible {
     }
 
     fun modelsUrl(baseUrl: String): String {
-        val clean = baseUrl.trim().trimEnd('/').removeSuffix("/chat/completions")
+        val clean = serverBaseUrl(baseUrl)
         return when {
             clean.endsWith("/v1") -> "$clean/models"
             pathOf(clean).isBlank() -> "$clean/v1/models"
             else -> "$clean/models"
         }
+    }
+
+    /**
+     * A pasted base URL as a server root: a full endpoint a user copied from a README ("…/v1/chat/completions",
+     * "…/v1/models", "…/v1/chat/completions/") becomes its base, so the paths built from it never double up
+     * ("…/v1/chat/completions/chat/completions"). A bare root is unchanged.
+     */
+    fun serverBaseUrl(baseUrl: String): String {
+        var clean = baseUrl.trim().trimEnd('/')
+        while (true) {
+            val shorter = clean.removeSuffix("/chat/completions").removeSuffix("/models").trimEnd('/')
+            if (shorter == clean) break
+            clean = shorter
+        }
+        return clean
     }
 
     private fun pathOf(url: String): String =

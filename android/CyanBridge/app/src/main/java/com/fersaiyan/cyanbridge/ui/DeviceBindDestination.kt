@@ -128,7 +128,9 @@ class DeviceBindDestination : NavScreen() {
                 connectingDevice = viewModel.connectingDevice,
                 selectedClass = viewModel.selectedClass,
                 onScan = ::startScan,
-                onPairMetaGlasses = ::pairMetaGlassesFromButton,
+                // 구름 안경 pairs one family only (SKY AG-A1 on the HeyCyan protocol): no Meta setup button.
+                onPairMetaGlasses = null,
+                skyOnly = true,
                 onSelectDevice = { sharedDevice -> scannedDevice(sharedDevice)?.let { viewModel.selectDevice(it.toShared()) } },
                 onSelectedClassChange = viewModel::selectDeviceClass,
                 onConfirmConnection = { viewModel.confirmConnection(::canConnect)?.let(::connect) },
@@ -666,7 +668,9 @@ class DeviceBindDestination : NavScreen() {
     @SuppressLint("MissingPermission")
     private fun addBondedClassicGlasses() {
         val bonded = runCatching { BluetoothAdapter.getDefaultAdapter()?.bondedDevices.orEmpty() }.getOrDefault(emptySet())
-        bonded.filter { BleDeviceClassifier.isClassicGlassesName(it.name) }
+        // HeyCyan-protocol units (the owner's SKY AG-A1) included: a bonded pair held by the official app may never
+        // show up in the scan, and its bond is the strongest evidence it is the user's own glasses.
+        bonded.filter { BleDeviceClassifier.isBondedGlassesName(it.name) }
             .forEach { upsertDevice(it.address, it.name, rssi = 0, connectionAddress = it.address) }
     }
 
@@ -784,7 +788,9 @@ class DeviceBindDestination : NavScreen() {
         deviceList += newDevice
         if (newDevice.detectedClass == DeviceClass.MENTRA_LIVE) startMentraScan()
         publishDevices(force = true)
-        if (scanSize > 30) BleScannerHelper.getInstance().stopScan(this)
+        // The owner's glasses first: HEY_CYAN rows stay on top, the rest follows in scan order. The old 30-row stop
+        // cut the list before a late SKY AG-A1 advert (2026-12-13: "기기인식을 제대로 못해"), so it is 200 now.
+        if (scanSize > 200) BleScannerHelper.getInstance().stopScan(this)
     }
 
     /** Avoid repeatedly recreating scan rows while TalkBack is navigating them. */
@@ -794,7 +800,12 @@ class DeviceBindDestination : NavScreen() {
         lastDeviceListPublishAtMs = now
         // Meta is intentionally kept in the normal scan list now. Choosing the Meta type routes
         // to MetaPairingActivity instead of attempting a direct Bluetooth connection.
-        viewModel.onDevicesChanged(deviceList.map { it.toShared() })
+        // The glasses the app is for come first, so a HeyCyan/SKY AG-A1 hit is never buried under other adverts.
+        val ordered = deviceList.sortedWith(
+            compareByDescending<ScannedDevice> { it.effectiveSelectedClass() == DeviceClass.HEY_CYAN }
+                .thenByDescending { it.rssi },
+        )
+        viewModel.onDevicesChanged(ordered.map { it.toShared() })
     }
 
     override fun onDestroy() {

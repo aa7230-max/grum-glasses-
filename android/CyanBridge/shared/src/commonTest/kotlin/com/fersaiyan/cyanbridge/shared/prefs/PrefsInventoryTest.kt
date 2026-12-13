@@ -126,6 +126,7 @@ class PrefsInventoryTest {
         ai_provider_prefs/provider STRING "cli_relay"
         ai_provider_prefs/relay_base_url STRING "https://cyanbridgelabs.com"
         ai_provider_prefs/relay_backend STRING "gemini"
+        grum_ai_prefs/choice STRING "grum"
         ai_wake_word/route STRING null ios=cyanbridge_ios_glasses/ai_wake_word_route
         image_questions/default_question STRING null
         image_questions/thumbnail_quality INT 4 ios=cyanbridge_ios_glasses/image_thumbnail_quality

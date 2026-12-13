@@ -76,3 +76,22 @@ Worker Secret `GLASSES_API_KEY` 등록이 필요합니다 (값은 앱 설정에�
 - 연결 표시 버그 수정: 엔진은 "Connected - 기기이름"으로 알리는데 홈이 "Connected"와 똑같은지만 봐서 연결돼도 끊김으로 보였다.
   이제 앞부분만 비교하고 기기 이름도 보여 준다.
 - Actions 아티팩트 이름: `grum-eyes-apk`.
+
+## 1.0.1 (2026-12-13) — SKY AG-A1 전용 · 첫 화면에서 AI 셋 중 하나
+
+- **기기 인식**: SKY 핏 AI 글래스 A1(AG-A1)이 "HeyCyan"이 아니라 자기 이름으로 광고해도 HeyCyan 계열로 인식한다
+  (`BleDeviceClassifier.isSkyAgA1Name`: `AG-A1`, `AGA1`, `A1_…`, `SKY …`). 폰에 이미 페어링된 HeyCyan 계열도
+  기기 목록에 잡는다(`isBondedGlassesName`). 스캔 조기 중단 30 → 200행.
+- **첫 화면 연결 카드**: 실제 GATT 연결(`BleOperateManager.isConnected`)과 `GlassesLinkState`를 함께 보며
+  `안경 연결됨 / 연결하는 중 / 안경 찾는 중 / 연결 끊김`을 구분한다. "안경 찾기"는 첫 화면에서 바로 SKY AG-A1을
+  스캔해 붙이고(페어링된 기기가 있으면 바로 연결), "다시 연결"은 저장된 주소로 바로 붙는다. 실패하면
+  이유를 적고 "목록에서 직접 고르기"로 전체 목록을 연다.
+- **AI 셋 고르기**(`GrumAiChoice`, `AssistantPrefs.GrumAi`): 연결 카드 아래 칩 세 개.
+  - ☁️ 구름이 = 구름 서버(`/v1/chat/completions`, model `grum`) + 구름 라이브 토큰.
+  - ✨ 제미나이 = 라이브는 Gemini 직결(구름이 페르소나 없음), 안경 버튼 질문은 폰 어시스턴트(=폰의 Gemini).
+  - 🕶️ 스카이 기본 = 폰 온디바이스 모델이 답하고(모델이 없으면 엔진의 무료 안내를 그대로), 라이브는 Gemini.
+  선택은 `GrumAiMode`가 엔진 설정(assistant mode·provider·원격 서버 on/off)으로 옮겨 저장한다.
+- **정리**: 설정에서 Pro 구독 카드·제공자 선택·Tasker를 숨기고(`grumMinimal`), Pro 알림은 끄고, 앱 칸의
+  "안경 앱 모음"을 뺐다. 기기 목록은 SKY AG-A1 한 가족만 고르게 하고 Meta 버튼을 없앴다.
+- **주소 방어**: 기본 URL에 `/v1/chat/completions`나 `/v1/models`까지 붙여 넣어도 경로가 겹치지 않는다
+  (`OpenAiCompatible.serverBaseUrl`).

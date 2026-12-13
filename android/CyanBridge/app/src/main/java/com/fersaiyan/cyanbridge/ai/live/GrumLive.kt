@@ -38,8 +38,11 @@ object GrumLive {
     private data class Endpoint(val base: String, val key: String)
 
     private fun endpoint(context: Context): Endpoint? {
+        // The home screen's ✨제미나이 / 🕶️스카이 기본 choices run Live straight on Gemini, not as 구름이.
+        if (!runCatching { com.fersaiyan.cyanbridge.grum.GrumAiMode.liveUsesGrum(context) }.getOrDefault(false)) return null
         if (!runCatching { RemoteOpenAiPrefs.isActive(context) }.getOrDefault(false)) return null
-        val base = RemoteOpenAiPrefs.getBaseUrl(context).trimEnd('/')
+        // The base may have been pasted with an endpoint on the end ("…/v1/chat/completions"); paths are built from its root.
+        val base = com.fersaiyan.cyanbridge.shared.ai.OpenAiCompatible.serverBaseUrl(RemoteOpenAiPrefs.getBaseUrl(context))
         val key = runCatching { RemoteOpenAiPrefs.getApiKey(context) }.getOrDefault("").trim()
         if (base.isEmpty() || key.isEmpty() || !base.startsWith("https://")) return null
         return Endpoint(base, key)

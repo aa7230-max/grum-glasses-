@@ -145,6 +145,8 @@ class SettingsDestination : NavScreen(), SettingsScreenActions {
                 expandedSections = expandedSections,
                 onToggleSection = ::toggleSection,
                 actions = this@SettingsDestination,
+                // 구름 안경: the home screen's three AI chips replace the subscription card and provider picker.
+                grumMinimal = true,
             )
         }
     }

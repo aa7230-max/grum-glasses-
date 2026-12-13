@@ -77,6 +77,11 @@ private val consumerProtocolChoices = listOf(
     DeviceClass.MOYOUNG_W620,
 )
 
+/** 구름 안경's SKY-only scan: what it looks for, and what usually keeps the glasses from answering. */
+private const val SKY_SCAN_HINT =
+    "SKY AG-A1(스카이 핏 AI 글래스)만 찾아요. 안경 전원을 켜고 표시등이 파랗게 깜박이는지 확인하세요. " +
+        "HeyCyan 앱이 켜져 있으면 먼저 꺼 주세요 — 안경은 한 앱에만 붙어요."
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalResourceApi::class)
 @Composable
 fun DeviceBindScreen(
@@ -97,6 +102,11 @@ fun DeviceBindScreen(
     onBack: () -> Unit,
     /** Accessible mode: glasses only, one tap to connect (AccessibleDeviceBindScreen). */
     accessible: Boolean = AccessibleMode.isOn,
+    /**
+     * 구름 안경: the app is for one pair of glasses (SKY AG-A1, HeyCyan protocol). The picker then offers that family
+     * only — no Meta setup button, no other brands — and a tapped row connects as HeyCyan without a second dialog.
+     */
+    skyOnly: Boolean = false,
 ) {
     if (accessible) {
         AccessibleDeviceBindScreen(
@@ -170,7 +180,7 @@ fun DeviceBindScreen(
                     )
                 }
             }
-            if (onPairMetaGlasses != null) {
+            if (onPairMetaGlasses != null && !skyOnly) {
                 item {
                     OutlinedButton(
                         onClick = onPairMetaGlasses,
@@ -204,10 +214,26 @@ fun DeviceBindScreen(
                                 style = MaterialTheme.typography.bodyLarge,
                                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 24.dp),
                             )
+                            if (skyOnly) {
+                                Text(
+                                    text = SKY_SCAN_HINT,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 20.dp),
+                                )
+                            }
                         }
                     }
                 }
             } else {
+                if (skyOnly) {
+                    item {
+                        Text(
+                            SKY_SCAN_HINT,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
                 items(devices, key = { it.macAddress }) { device ->
                     Card(
                         modifier = Modifier.fillMaxWidth(),
@@ -231,16 +257,33 @@ fun DeviceBindScreen(
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.SemiBold,
                                 )
-                                Surface(
-                                    color = MaterialTheme.colorScheme.secondaryContainer,
-                                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    shape = MaterialTheme.shapes.large,
-                                ) {
-                                    Text(
-                                        text = stringResource(Res.string.device_bind_signal, device.rssi),
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                        style = MaterialTheme.typography.labelMedium,
-                                    )
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.secondaryContainer,
+                                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        shape = MaterialTheme.shapes.large,
+                                    ) {
+                                        Text(
+                                            text = stringResource(Res.string.device_bind_signal, device.rssi),
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                            style = MaterialTheme.typography.labelMedium,
+                                        )
+                                    }
+                                    if (skyOnly) {
+                                        // The row the scan matched to the owner's glasses.
+                                        val looksLikeSky = device.effectiveSelectedClass() == DeviceClass.HEY_CYAN
+                                        Surface(
+                                            color = if (looksLikeSky) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                                            contentColor = if (looksLikeSky) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            shape = MaterialTheme.shapes.large,
+                                        ) {
+                                            Text(
+                                                text = if (looksLikeSky) "SKY AG-A1" else "다른 기기",
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                                style = MaterialTheme.typography.labelMedium,
+                                            )
+                                        }
+                                    }
                                 }
                             }
                             FilledTonalButton(
@@ -275,7 +318,7 @@ fun DeviceBindScreen(
                             style = MaterialTheme.typography.bodyMedium,
                         )
                         // Hosts without Meta support (onPairMetaGlasses null, e.g. the iOS build) offer no Meta chip.
-                        (pairingChoices + DeviceBindViewModel.detectedOnlyChoicesFor(device))
+                        (if (skyOnly) listOf(DeviceClass.HEY_CYAN) else pairingChoices + DeviceBindViewModel.detectedOnlyChoicesFor(device))
                             .filter { it != DeviceClass.META_RAYBAN || onPairMetaGlasses != null }
                             .forEach { type ->
                             FilterChip(
@@ -284,9 +327,9 @@ fun DeviceBindScreen(
                                 label = {
                                     if (type == DeviceClass.HEY_CYAN) {
                                         Column {
-                                            Text(stringResource(Res.string.device_bind_auto_camera_glasses))
+                                            Text(if (skyOnly) "SKY AG-A1" else stringResource(Res.string.device_bind_auto_camera_glasses))
                                             Text(
-                                                stringResource(Res.string.device_bind_auto_camera_glasses_hint),
+                                                if (skyOnly) "스카이 핏 AI 글래스 · HeyCyan" else stringResource(Res.string.device_bind_auto_camera_glasses_hint),
                                                 style = MaterialTheme.typography.labelSmall,
                                             )
                                         }
@@ -304,7 +347,11 @@ fun DeviceBindScreen(
                 confirmButton = {
                     FilledTonalButton(
                         onClick = {
-                            if (selectedClass == DeviceClass.HEY_CYAN) {
+                            if (skyOnly) {
+                                // One tap: the SKY AG-A1 speaks the HeyCyan protocol; no second protocol picker.
+                                showManualProtocolPicker = false
+                                onConfirmManualProtocol(DeviceClass.HEY_CYAN)
+                            } else if (selectedClass == DeviceClass.HEY_CYAN) {
                                 val hint = device.effectiveSelectedClass()
                                 manualSelection = when (hint) {
                                     DeviceClass.EYEVUE,

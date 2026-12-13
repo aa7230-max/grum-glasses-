@@ -67,6 +67,7 @@ import com.fersaiyan.cyanbridge.plugins.walkingaid.WalkingAidService
 import com.fersaiyan.cyanbridge.ui.BluetoothUtils
 import com.fersaiyan.cyanbridge.ui.BluetoothEvent
 import com.fersaiyan.cyanbridge.ui.AutoPairManager
+import com.fersaiyan.cyanbridge.ui.ensureBluetoothRuntimePermission
 import com.fersaiyan.cyanbridge.devices.DeviceProfileStore
 import com.fersaiyan.cyanbridge.devices.eyevue.EyevueManager
 import com.fersaiyan.cyanbridge.devices.eyevue.EyevueLivePreviewManager
@@ -87,6 +88,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.isActive
 import java.io.File
@@ -798,6 +800,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        startGrumLinkTracking()
         // Registered before any screen, so a screen's own back handling always comes first.
         onBackPressedDispatcher.addCallback(navigationBack)
         navigator = AppNavigator(this, ViewModelProvider(this)[NavViewModelStores::class.java], glassesRoot, ::onTopScreenChanged)
@@ -822,18 +825,166 @@ class MainActivity : AppCompatActivity() {
     /** Grum fork: false shows the 구름 안경 home; true shows CyanBridge's original dashboard ("엔진 설정"). */
     private var showEngineDashboard by mutableStateOf(false)
 
+    // ---- 구름 안경 home: the three AI chips and the real link state (owner 2026-12-13) -------------------------
+
+    /** Which of the three AIs the home's chips show as chosen. */
+    private var grumAiChoice by mutableStateOf(com.fersaiyan.cyanbridge.shared.ai.GrumAiChoice.GRUM)
+
+    /** The SDK's own link flag ([com.oudmon.ble.base.bluetooth.BleOperateManager.isConnected]). */
+    private var grumSdkConnected by mutableStateOf(false)
+
+    /** A reconnect this screen started is waiting for the link. */
+    private var grumConnecting by mutableStateOf(false)
+    private var grumConnectingSinceMs by mutableStateOf(0L)
+
+    /** The quick scan is looking for the glasses right now. */
+    private var grumScanning by mutableStateOf(false)
+
+    /** The last scan/connect failure the home shows, cleared by a successful link. */
+    private var grumLinkNote by mutableStateOf<String?>(null)
+
+    /** The glasses' own name, as the SDK reports it after connecting. */
+    private var grumDeviceName by mutableStateOf<String?>(null)
+
+    private val grumLinkScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    /**
+     * Follows the link the way the rest of the app does: [GlassesLinkState] (event driven, every family) plus a poll
+     * of the HeyCyan SDK's own flag, so the home never says "연결됨" on a stale label and never keeps "연결하는 중"
+     * after the attempt already failed.
+     */
+    private fun startGrumLinkTracking() {
+        grumAiChoice = com.fersaiyan.cyanbridge.grum.GrumAiMode.choice(this)
+        grumLinkScope.launch {
+            com.fersaiyan.cyanbridge.glasses.GlassesLinkState.connected.collect { connected ->
+                if (connected) {
+                    grumConnecting = false
+                    grumLinkNote = null
+                }
+            }
+        }
+        grumLinkScope.launch {
+            com.fersaiyan.cyanbridge.grum.GrumQuickScan.progress.collect { progress ->
+                grumScanning = progress.scanning
+                grumConnecting = progress.connecting
+                if (progress.connecting) grumConnectingSinceMs = System.currentTimeMillis()
+                progress.note?.let { grumLinkNote = it }
+                progress.deviceName?.let { grumDeviceName = it }
+            }
+        }
+        grumLinkScope.launch {
+            while (isActive) {
+                val connected = runCatching { BleOperateManager.getInstance().isConnected }.getOrDefault(false)
+                grumSdkConnected = connected
+                if (connected) {
+                    grumConnecting = false
+                    grumLinkNote = null
+                    grumDeviceName = runCatching { com.oudmon.ble.base.bluetooth.DeviceManager.getInstance().deviceName }
+                        .getOrNull()?.takeIf { it.isNotBlank() } ?: grumDeviceName
+                } else if (grumConnecting && System.currentTimeMillis() - grumConnectingSinceMs > 22_000L) {
+                    // The attempt is over; saying "연결하는 중" any longer would be a lie.
+                    grumConnecting = false
+                    grumLinkNote = "안경에 붙지 못했어요. HeyCyan 앱을 종료하고 다시 시도해 주세요."
+                }
+                delay(2_000L)
+            }
+        }
+    }
+
+    /** The home's status: the SDK link first, the engine's label only when nothing else knows. */
+    private fun grumLinkUi(): com.fersaiyan.cyanbridge.shared.ui.grum.GrumLinkUi {
+        val fromState = com.fersaiyan.cyanbridge.shared.ui.grum.GrumLinkUi.from(dashboardState)
+        val connected = grumSdkConnected ||
+            com.fersaiyan.cyanbridge.glasses.GlassesLinkState.connected.value ||
+            fromState.status == com.fersaiyan.cyanbridge.shared.ui.grum.GrumLinkStatus.CONNECTED
+        val status = when {
+            connected -> com.fersaiyan.cyanbridge.shared.ui.grum.GrumLinkStatus.CONNECTED
+            grumScanning -> com.fersaiyan.cyanbridge.shared.ui.grum.GrumLinkStatus.SCANNING
+            grumConnecting -> com.fersaiyan.cyanbridge.shared.ui.grum.GrumLinkStatus.CONNECTING
+            fromState.status == com.fersaiyan.cyanbridge.shared.ui.grum.GrumLinkStatus.CONNECTING ->
+                com.fersaiyan.cyanbridge.shared.ui.grum.GrumLinkStatus.CONNECTING
+            else -> com.fersaiyan.cyanbridge.shared.ui.grum.GrumLinkStatus.DISCONNECTED
+        }
+        return com.fersaiyan.cyanbridge.shared.ui.grum.GrumLinkUi(
+            status = status,
+            deviceName = grumDeviceName ?: fromState.deviceName,
+            batteryPercent = dashboardState.batteryPercent.takeIf { dashboardState.showBattery },
+            note = if (status == com.fersaiyan.cyanbridge.shared.ui.grum.GrumLinkStatus.CONNECTED) null else grumLinkNote,
+        )
+    }
+
+    /** One of the home's three AI chips was tapped: remember it and make the engine follow. */
+    private fun chooseGrumAi(choice: com.fersaiyan.cyanbridge.shared.ai.GrumAiChoice) {
+        grumAiChoice = choice
+        com.fersaiyan.cyanbridge.grum.GrumAiMode.setChoice(this, choice)
+        Toast.makeText(this, "${choice.emoji} ${choice.label}로 바꿨어요", Toast.LENGTH_SHORT).show()
+    }
+
+    /**
+     * The home's "안경 찾기": scan here for the SKY AG-A1 and connect, instead of opening the picker. Permission and the
+     * Bluetooth switch are handled around it; the full list stays one tap away ([openGrumDeviceList]).
+     */
+    private fun scanForGrumGlasses() {
+        if (grumSdkConnected) return
+        ensureBluetoothRuntimePermission(this, feature = "안경 찾기") {
+            com.fersaiyan.cyanbridge.grum.GrumQuickScan.start(this)
+        }
+    }
+
+    /** "다시 연결": the saved glasses' address when there is one, the scanner when there is not. */
+    private fun reconnectGrumGlasses() {
+        val saved = com.fersaiyan.cyanbridge.devices.DeviceProfileStore.loadLastSelected(this)?.macAddress
+            ?.takeIf { it.isNotBlank() }
+            ?: runCatching { com.oudmon.ble.base.bluetooth.DeviceManager.getInstance().deviceAddress }.getOrNull()
+                ?.takeIf { it.isNotBlank() }
+        if (saved == null) {
+            scanForGrumGlasses()
+            return
+        }
+        // A scan still running would compete for the same glasses; this attempt replaces it.
+        com.fersaiyan.cyanbridge.grum.GrumQuickScan.cancel(this)
+        AutoPairManager.setAutoReconnectSuppressed(false, reason = "grum_home_reconnect")
+        grumLinkNote = null
+        grumConnecting = true
+        grumConnectingSinceMs = System.currentTimeMillis()
+        runCatching { BleOperateManager.getInstance().connectDirectly(saved) }
+            .onFailure { grumConnecting = false }
+    }
+
+    private fun openGrumDeviceList() {
+        startActivity(com.fersaiyan.cyanbridge.ui.nav.AppRoute.DEVICE_BIND.intent(this))
+    }
+
+    /** The home screen's actions; everything else goes through the engine as before. */
+    private fun handleGrumHomeAction(action: GlassesDashboardAction) {
+        when (action) {
+            GlassesDashboardAction.Scan -> scanForGrumGlasses()
+            GlassesDashboardAction.Reconnect -> reconnectGrumGlasses()
+            GlassesDashboardAction.StartGeminiLive -> {
+                // The chip decides which AI Live talks to (구름이 token, or Gemini straight through the relay).
+                com.fersaiyan.cyanbridge.grum.GrumAiMode.apply(this)
+                handleDashboardAction(action)
+            }
+            else -> handleDashboardAction(action)
+        }
+    }
+
     /** The glasses screen under the back stack: the 구름 안경 home, or the engine's dashboard. */
     @Composable
     private fun GlassesRoot(appearance: AppearanceSettings) {
         if (!showEngineDashboard) {
             com.fersaiyan.cyanbridge.shared.ui.grum.GrumGlassesHome(
                 state = dashboardState,
-                onAction = ::handleDashboardAction,
+                onAction = ::handleGrumHomeAction,
                 grumLiveReady = com.fersaiyan.cyanbridge.ai.live.GrumLive.active(this),
                 onTranslate = { com.fersaiyan.cyanbridge.plugins.handsfreetranslator.HandsFreeTranslatorService.start(this) },
                 apps = com.fersaiyan.cyanbridge.shared.ui.grum.defaultGrumApps(),
                 onOpenApp = ::openGrumApp,
                 onOpenEngine = { showEngineDashboard = true },
+                aiChoice = grumAiChoice,
+                onAiChoice = ::chooseGrumAi,
+                link = grumLinkUi(),
+                onScanList = ::openGrumDeviceList,
             )
             GlassesRootDialogs()
             return
@@ -1018,6 +1169,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        grumLinkScope.cancel()
         if (!glassesHostCreated) {
             super.onDestroy()
             return

@@ -21,6 +21,19 @@ class OpenAiCompatibleTest {
     }
 
     @Test
+    fun pastedEndpointsBecomeTheServerRoot() {
+        // A base URL copied from a README with the endpoint on the end must not double up the path.
+        assertEquals("https://s/v1/chat/completions", OpenAiCompatible.chatCompletionsUrl("https://s/v1/chat/completions/"))
+        assertEquals("https://s/v1/models", OpenAiCompatible.modelsUrl("https://s/v1/models"))
+        assertEquals("https://s/v1/models", OpenAiCompatible.modelsUrl("https://s/v1/chat/completions/"))
+        assertEquals("https://s/v1/chat/completions", OpenAiCompatible.chatCompletionsUrl("https://s/v1/models"))
+        assertEquals("https://s/v1", OpenAiCompatible.serverBaseUrl("https://s/v1/chat/completions"))
+        assertEquals("https://s/v1", OpenAiCompatible.serverBaseUrl("https://s/v1/models/"))
+        assertEquals("https://s/v1", OpenAiCompatible.serverBaseUrl("https://s/v1"))
+        assertEquals("https://s", OpenAiCompatible.serverBaseUrl("https://s"))
+    }
+
+    @Test
     fun textPayloadKeepsStringContentAndOnlySendsStreamWhenTrue() {
         val payload = OpenAiCompatible.buildChatCompletionPayload(
             model = " m ",

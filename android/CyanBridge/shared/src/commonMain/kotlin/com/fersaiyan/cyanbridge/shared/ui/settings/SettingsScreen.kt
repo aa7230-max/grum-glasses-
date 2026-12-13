@@ -192,6 +192,11 @@ fun SettingsScreen(
     voiceShortcuts: VoiceShortcutBook? = null,
     /** Accessible mode opens the simple settings page (AccessibleSettingsScreen) first. */
     accessible: Boolean = AccessibleMode.isOn,
+    /**
+     * 구름 안경: the home screen owns the AI choice (구름이 / 제미나이 / 스카이 기본), so the subscription card, the
+     * provider picker and Tasker are not offered here at all — nothing on this screen sells anything.
+     */
+    grumMinimal: Boolean = false,
 ) {
     var showAllSettings by rememberSaveable { mutableStateOf(false) }
     if (accessible && !showAllSettings) {
@@ -254,12 +259,14 @@ fun SettingsScreen(
                     )
                 }
             }
-            item {
-                ProSubscriptionCard(
-                    isSubscribed = state.isProSubscribed,
-                    proPlan = state.proPlan,
-                    onClick = actions::openSubscription,
-                )
+            if (!grumMinimal) {
+                item {
+                    ProSubscriptionCard(
+                        isSubscribed = state.isProSubscribed,
+                        proPlan = state.proPlan,
+                        onClick = actions::openSubscription,
+                    )
+                }
             }
             if (state.meetingRecording) {
                 item {
@@ -327,13 +334,15 @@ fun SettingsScreen(
                     )
                 }
             }
-            item {
-                ExpandableSectionCard(
-                    title = stringResource(Res.string.settings_custom_ai_provider),
-                    expanded = SettingsSection.AI_AUTOMATION in expandedSections,
-                    onToggle = { onToggleSection(SettingsSection.AI_AUTOMATION) },
-                ) {
-                    AiAutomationContent(state, actions)
+            if (!grumMinimal) {
+                item {
+                    ExpandableSectionCard(
+                        title = stringResource(Res.string.settings_custom_ai_provider),
+                        expanded = SettingsSection.AI_AUTOMATION in expandedSections,
+                        onToggle = { onToggleSection(SettingsSection.AI_AUTOMATION) },
+                    ) {
+                        AiAutomationContent(state, actions)
+                    }
                 }
             }
             if (voiceShortcuts != null) {

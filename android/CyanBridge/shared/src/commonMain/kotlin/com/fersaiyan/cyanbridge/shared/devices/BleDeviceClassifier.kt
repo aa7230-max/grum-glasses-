@@ -195,7 +195,7 @@ object BleDeviceClassifier {
             return DeviceClass.TUNEBUDS
         }
         if (lower.contains("heycyan") || lower.contains("cyan") || name.startsWith("O_") || name.startsWith("Q_") ||
-            isHeyCyanModelName(name)
+            isHeyCyanModelName(name) || isSkyAgA1Name(name)
         ) {
             return DeviceClass.HEY_CYAN
         }
@@ -227,4 +227,32 @@ object BleDeviceClassifier {
      * AM01CY family ("CY 01_84CA", log_mwqq8cyw).
      */
     fun isHeyCyanModelName(name: String): Boolean = HEY_CYAN_MODEL_NAME.containsMatchIn(name)
+
+    /**
+     * SKY Fit AI Glasses A1 (model AG-A1, sold as 스카이 핏 AI 글래스 A1 since 2026-12-07) is HeyCyan-protocol
+     * hardware sold under the SKY brand, so it may advertise its own model name ("AG-A1…", "SKY AG-A1", "A1_1A2B",
+     * "AGA1") instead of HeyCyan. The owner's unit was not recognised at all (2026-12-13: "기기인식을 제대로 못해"),
+     * which left the app with no family to pair it as.
+     *
+     * A bare "SKY…" name only counts as a product word: "Skyworth…" keeps its own letters after SKY and stays out.
+     */
+    private val SKY_AG_A1_MODEL = Regex("""(?:^|[^A-Za-z0-9])(?:AG[\s_-]?A1|AGA1)(?![A-Za-z0-9])""", RegexOption.IGNORE_CASE)
+    private val SKY_GLASSES_PREFIX = Regex("""^SKY(?:\s|_|-|$)""", RegexOption.IGNORE_CASE)
+    private val A1_ADVERTISED_PREFIX = Regex("""^A1_[0-9A-Za-z]""")
+
+    fun isSkyAgA1Name(name: String?): Boolean {
+        val trimmed = name?.trim().orEmpty()
+        if (trimmed.isEmpty()) return false
+        return SKY_AG_A1_MODEL.containsMatchIn(trimmed) ||
+            SKY_GLASSES_PREFIX.containsMatchIn(trimmed) ||
+            A1_ADVERTISED_PREFIX.containsMatchIn(trimmed)
+    }
+
+    /**
+     * A paired (bonded) unit the device picker should list even before it advertises: the consumer glasses families
+     * above, plus HeyCyan-protocol glasses (HeyCyan models, the owner's SKY AG-A1). A bonded unit held by the
+     * official app may not show up in a scan in time, and its bond is the strongest evidence it is the user's glasses.
+     */
+    fun isBondedGlassesName(name: String?): Boolean =
+        isClassicGlassesName(name) || guessDeviceClass(name) == DeviceClass.HEY_CYAN
 }

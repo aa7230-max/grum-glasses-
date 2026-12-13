@@ -4,6 +4,7 @@ import com.fersaiyan.cyanbridge.ai.image.ImageThumbnailQuality
 import com.fersaiyan.cyanbridge.shared.ai.AiProviderType
 import com.fersaiyan.cyanbridge.shared.ai.CliRelayBackend
 import com.fersaiyan.cyanbridge.shared.ai.DEFAULT_RELAY_URL
+import com.fersaiyan.cyanbridge.shared.ai.GrumAiChoice
 import com.fersaiyan.cyanbridge.shared.glasses.AiWakeWordRoute
 
 /** The iOS app keeps its glasses settings together in this suite. */
@@ -17,6 +18,11 @@ object AssistantPrefs {
         val provider = string("provider", AiProviderType.LOCAL_MODELS.wire)
         val relayBaseUrl = string("relay_base_url", DEFAULT_RELAY_URL)
         val relayBackend = string("relay_backend", CliRelayBackend.GEMINI.wire)
+    }
+
+    /** 구름 안경 home: which of the three AIs (구름이 / 제미나이 / 스카이 기본) the next tap talks to. */
+    object GrumAi : PrefsFile("grum_ai_prefs") {
+        val choice = string("choice", GrumAiChoice.GRUM.wire).map({ GrumAiChoice.fromWire(it) }) { it.wire }
     }
 
     object WakeWord : PrefsFile("ai_wake_word") {
@@ -145,7 +151,7 @@ object AssistantPrefs {
     }
 
     val files: List<PrefsFile> = listOf(
-        Provider, WakeWord, ImageQuestions, LegacyVisionProfile, Language, GeminiLive,
+        Provider, GrumAi, WakeWord, ImageQuestions, LegacyVisionProfile, Language, GeminiLive,
         RemoteOpenAi, RemoteOpenAiSecrets, QuestionRouting, VoiceShortcuts, Weather,
     )
 }
