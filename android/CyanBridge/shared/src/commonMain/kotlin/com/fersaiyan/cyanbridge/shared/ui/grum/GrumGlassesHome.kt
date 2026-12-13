@@ -76,8 +76,10 @@ fun GrumGlassesHome(
     onOpenEngine: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val connected = state.connectionLabel.trim().trimEnd('.', '…') == "Connected"
+    // The engine reports "Connected - <device name>" for HeyCyan glasses, so match the start only.
+    val connected = state.connectionLabel.trim().startsWith("Connected")
     val connecting = state.connectionLabel.trim().startsWith("Connecting")
+    val deviceName = state.connectionLabel.substringAfter(" - ", "").trim()
     Surface(modifier = modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
     Column(
         modifier = Modifier
@@ -88,7 +90,7 @@ fun GrumGlassesHome(
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         Header(onOpenEngine)
-        StatusCard(state, connected, connecting, onAction)
+        StatusCard(state, connected, connecting, deviceName, onAction)
         LiveButton(connected, grumLiveReady) { onAction(GlassesDashboardAction.StartGeminiLive) }
         QuickActions(state, connected, onAction, onTranslate)
         if (state.transfer.isVisible) TransferRow(state, onAction)
@@ -117,6 +119,7 @@ private fun StatusCard(
     state: GlassesDashboardUiState,
     connected: Boolean,
     connecting: Boolean,
+    deviceName: String,
     onAction: (GlassesDashboardAction) -> Unit,
 ) {
     Card(
@@ -144,7 +147,10 @@ private fun StatusCard(
                 )
                 val battery = state.batteryPercent
                 Text(
-                    if (state.showBattery && battery != null) "배터리 $battery%" else state.deviceClassLabel,
+                    listOfNotNull(
+                        deviceName.takeIf { connected && it.isNotEmpty() },
+                        battery?.takeIf { state.showBattery }?.let { "배터리 $it%" },
+                    ).joinToString(" · ").ifEmpty { state.deviceClassLabel },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

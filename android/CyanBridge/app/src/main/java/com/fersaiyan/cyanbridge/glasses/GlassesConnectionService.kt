@@ -43,7 +43,7 @@ class GlassesConnectionService : Service() {
         if (wakeLock?.isHeld == true) return
         wakeLock = runCatching {
             getSystemService(PowerManager::class.java)
-                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "grumglasses:glasses-link")
+                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "grumeyes:glasses-link")
                 .apply { setReferenceCounted(false); acquire() }
         }.onFailure { Log.w(TAG, "Wake lock refused", it) }.getOrNull()
     }

@@ -154,12 +154,12 @@ android {
     ndkVersion = "27.2.12479018"
 
     defaultConfig {
-        applicationId = "com.seacat.grumglasses"
+        applicationId = "com.seacat.grumeyes"
         // Meta DAT declares minSdk 29.
         minSdk = 29
         targetSdk = 36
-        versionCode = 47
-        versionName = "3.0.0-grum.4"
+        versionCode = 1
+        versionName = "1.0.0"
         if (testAbi != null && !testAbi.trim().isEmpty()) {
             ndk.abiFilters.add(testAbi.trim())
         }
