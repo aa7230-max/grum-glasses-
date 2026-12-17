@@ -29,6 +29,7 @@ class SkyAgA1NameTest {
         assertTrue(BleDeviceClassifier.isBondedGlassesName("SKY AG-A1"))
         assertTrue(BleDeviceClassifier.isBondedGlassesName("HeyCyan"))
         assertTrue(BleDeviceClassifier.isBondedGlassesName("M02S_CA12"))
+        assertTrue(BleDeviceClassifier.isBondedGlassesName("M08T_E158"))
         assertFalse(BleDeviceClassifier.isBondedGlassesName("Skyworth TV"))
         assertFalse(BleDeviceClassifier.isBondedGlassesName(null))
     }

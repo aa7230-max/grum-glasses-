@@ -3,11 +3,12 @@
 규칙은 `CLAUDE.md`. 새 기록은 **최근 기록** 맨 위에 날짜·시간과 함께 추가하고, 오래된 기록은 그대로 아래로 내려 주세요.
 자세한 변경 내역은 `GRUM_FORK.md`.
 
-## 지금 상태 (2026-12-13 16:35)
+## 지금 상태 (2026-12-17 23:5x)
 
-- 앱: 구름 안경 `com.seacat.grumeyes` 1.0.3 (versionCode 4, main), 예전 "구름 글라스"(`com.seacat.grumglasses`)와는 별도 앱.
+- 앱: 구름 안경 `com.seacat.grumeyes` 1.0.4 (versionCode 5, main), 예전 "구름 글라스"(`com.seacat.grumglasses`)와는 별도 앱.
 - 설치: 삼성 기기가 직접 설치를 "악성 앱 의심"으로 막음 → 무선 디버깅 ADB로만 설치. `tools/grum-update.sh`가 최신 빌드를 받아 설치.
-- 기기: 승룡님 폰 SM-F966N, 안경 SKY AI Glasses A1(AG-A1).
+- 기기: 승룡님 폰 SM-F966N, 안경 **PEJE M08T**(`M08T_E158`, 테무 44,840원, 동반 앱 Prism Pro — HeyCyan/Oudmon 플랫폼, AQC 펌웨어).
+  예전 SKY AG-A1은 2026-12-13 반품.
 - 첫 화면: 연결 카드(연결됨/연결 중/찾는 중/끊김, 다시 연결·안경 찾기), AI 칩 3개(구름이·제미나이·스카이 기본),
   구름이랑 라이브, 사진·영상·녹음·번역, 앱 칸.
 - 서버: clover `/v1/glasses/live/*` 배포됨(2026-12-13 03:4x). 401 응답으로 살아 있음 확인.
@@ -37,6 +38,16 @@
 - 같은 안경에 앱 둘(HeyCyan·예전 구름 글라스·구름 안경)이 붙으면 서로 끊는다.
 
 ## 최근 기록
+
+### 2026-12-17 23:5x · 피클 · 1.0.4 — M08T 기기 인식 (PEJE 안경)
+- **왜**: 승룡님의 새 테무 안경이 블루투스 이름 `M08T_E158`로 잡히는데 구름 안경이 "다른 기기"로만 보고 붙지 못했다
+  (2026-12-17 23:3x "기기 이름 M08T_E158 확인" + Prism Pro 스크린샷의 "안녕, 사이언" → HeyCyan 동일 플랫폼).
+- `BleDeviceClassifier`: `HEY_CYAN_MODEL_NAME`에 `M08T` 추가(`^(?:M02S?|M08T|A02S)_|^CY \d{2}_`).
+  이제 `M08T_E158`이 `DeviceClass.HEY_CYAN`·`isBondedGlassesName`으로 인식되고, 첫 화면 "안경 찾기"(`GrumQuickScan`)가 바로 잡는다.
+  AQC 여부는 전처럼 연결 뒤 펌웨어(`AQC…`) 읽기로 켜진다(`DeviceProfileStore.onHeyCyanFirmwareVersion`), 스캔 단계에서 GATT 확인을 건너뛰어도 손실 없음.
+- `PairingScanCheckTest` 기대값 변경: `M08T_…`는 이제 모델 이름 증거(MODEL_NAME → CONNECT). 힌트만 있는 이름은 `M08_…`로 시험.
+- 안내 문구: 스캔 안내·홈 "찾는 중"·연결 칩에서 SKY AG-A1 고정 문구를 "구름 안경 / HeyCyan 계열 안경(SKY AG-A1, M08T 등)"으로.
+- `build.gradle`: `versionCode = 5`, `versionName = "1.0.4"`.
 
 ### 2026-12-13 16:35 · 피클 · 1.0.3 핫픽스 (존재하지 않는 다른 앱 위에 표시 설정 리디렉트 제거)
 - `MainActivity.kt`: 매니페스트에서 `SYSTEM_ALERT_WINDOW`를 뺀 상태인데도 `Settings.canDrawOverlays` 검사 후 `다른 앱 위에 표시` 설정 화면과 `Please enable Overlay permission for background AI` 토스트를 띄우던 코드 제거(목록에 구름 안경이 없어 막히던 현상 해결).

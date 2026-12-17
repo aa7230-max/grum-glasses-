@@ -219,12 +219,13 @@ object BleDeviceClassifier {
         return DeviceClass.UNKNOWN
     }
 
-    private val HEY_CYAN_MODEL_NAME = Regex("""^(?:M02S?|A02S)_|^CY \d{2}_""")
+    private val HEY_CYAN_MODEL_NAME = Regex("""^(?:M02S?|M08T|A02S)_|^CY \d{2}_""")
 
     /**
      * HeyCyan models that advertise their model name instead of "HeyCyan": M02S/A02S ("M02S_CA12", seen 2026-11-21
-     * set to MYVU by hand, log_mwqmez5k), M02 without the S ("M02_3300", iPhone 13 test 2026-11-25) and the
-     * AM01CY family ("CY 01_84CA", log_mwqq8cyw).
+     * set to MYVU by hand, log_mwqmez5k), M02 without the S ("M02_3300", iPhone 13 test 2026-11-25), the
+     * AM01CY family ("CY 01_84CA", log_mwqq8cyw) and the M08T family ("M08T_E158", the owner's PEJE unit on the
+     * Prism Pro app, 2026-12-17: same HeyCyan/Oudmon platform, AQC firmware).
      */
     fun isHeyCyanModelName(name: String): Boolean = HEY_CYAN_MODEL_NAME.containsMatchIn(name)
 
@@ -250,7 +251,7 @@ object BleDeviceClassifier {
 
     /**
      * A paired (bonded) unit the device picker should list even before it advertises: the consumer glasses families
-     * above, plus HeyCyan-protocol glasses (HeyCyan models, the owner's SKY AG-A1). A bonded unit held by the
+     * above, plus HeyCyan-protocol glasses (HeyCyan models, the owner's SKY AG-A1 and M08T glasses). A bonded unit held by the
      * official app may not show up in a scan in time, and its bond is the strongest evidence it is the user's glasses.
      */
     fun isBondedGlassesName(name: String?): Boolean =

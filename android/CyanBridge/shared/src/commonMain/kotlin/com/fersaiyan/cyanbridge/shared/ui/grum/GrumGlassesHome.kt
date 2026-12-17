@@ -206,7 +206,7 @@ private fun StatusCard(
                                 link.deviceName ?: state.deviceClassLabel,
                             ).joinToString(" · ")
                             GrumLinkStatus.CONNECTING -> "안경에 붙고 있어요. 잠시만요."
-                            GrumLinkStatus.SCANNING -> "SKY AG-A1을 찾고 있어요. 안경 전원을 확인해 주세요."
+                            GrumLinkStatus.SCANNING -> "안경(HeyCyan 계열)을 찾고 있어요. 안경 전원을 확인해 주세요."
                             GrumLinkStatus.DISCONNECTED -> link.note
                                 ?: "눌러서 다시 연결하거나, 안경을 새로 찾아보세요."
                         },
