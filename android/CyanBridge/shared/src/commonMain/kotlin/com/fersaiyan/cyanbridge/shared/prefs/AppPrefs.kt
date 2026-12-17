@@ -152,9 +152,10 @@ object AppPrefs {
         val tuneBudsProjectId = optionalStringFamily("tunebuds_project_id_*")
 
         /**
-         * Per-install token minted on first use for the HeyCyan server-ticket bootstrap (getGlassesKey).
-         * Empty until a provisioned build mints one; makes each install a distinct identity to the
-         * vendor's per-token rate/anti-abuse accounting instead of a shared constant.
+         * Legacy per-install token for the HeyCyan server-ticket bootstrap (getGlassesKey). No longer
+         * minted: a build without `HEYCYAN_AUTH_TOKEN` starts a token-less guest session, and the server
+         * issues a guest JWT (see HeyCyanServerAuthConfig.GUEST). Kept so installed apps that hold a
+         * value keep their stored key.
          */
         val serverAuthDeviceToken = string("server_auth_device_token", "")
 

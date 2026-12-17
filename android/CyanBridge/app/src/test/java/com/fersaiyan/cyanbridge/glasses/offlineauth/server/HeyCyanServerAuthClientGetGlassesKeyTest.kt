@@ -74,11 +74,14 @@ class HeyCyanServerAuthClientGetGlassesKeyTest {
     }
 
     @Test
-    fun provisionedNeedsBaseUrlAppIdAndToken() {
+    fun provisionedNeedsBaseUrlAndAppId_tokenIsOptionalForAGuestSession() {
         assertTrue(config.isProvisioned)
+        assertFalse(config.isGuest)
         assertFalse(config.copy(baseUrl = "").isProvisioned)
         assertFalse(config.copy(appId = "").isProvisioned)
-        assertFalse(config.copy(accountToken = "").isProvisioned)
+        // A blank token is a guest session, which is provisioned: getGlassesKey is then token-less.
+        assertTrue(config.copy(accountToken = "").isProvisioned)
+        assertTrue(config.copy(accountToken = "").isGuest)
     }
 
     @Test

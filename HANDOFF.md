@@ -3,9 +3,9 @@
 규칙은 `CLAUDE.md`. 새 기록은 **최근 기록** 맨 위에 날짜·시간과 함께 추가하고, 오래된 기록은 그대로 아래로 내려 주세요.
 자세한 변경 내역은 `GRUM_FORK.md`.
 
-## 지금 상태 (2026-12-17 23:5x)
+## 지금 상태 (2026-12-18 01:0x)
 
-- 앱: 구름 안경 `com.seacat.grumeyes` 1.0.4 (versionCode 5, main), 예전 "구름 글라스"(`com.seacat.grumglasses`)와는 별도 앱.
+- 앱: 구름 안경 `com.seacat.grumeyes` 1.0.5 (versionCode 6, main), 예전 "구름 글라스"(`com.seacat.grumglasses`)와는 별도 앱.
 - 설치: 삼성 기기가 직접 설치를 "악성 앱 의심"으로 막음 → 무선 디버깅 ADB로만 설치. `tools/grum-update.sh`가 최신 빌드를 받아 설치.
 - 기기: 승룡님 폰 SM-F966N, 안경 **PEJE M08T**(`M08T_E158`, 테무 44,840원, 동반 앱 Prism Pro — HeyCyan/Oudmon 플랫폼, AQC 펌웨어).
   예전 SKY AG-A1은 2026-12-13 반품.
@@ -38,6 +38,34 @@
 - 같은 안경에 앱 둘(HeyCyan·예전 구름 글라스·구름 안경)이 붙으면 서로 끊는다.
 
 ## 최근 기록
+
+### 2026-12-18 01:0x · 피클 · 1.0.5 — 게스트 서버 인증 활성화 (M08T_E158 사진·영상·Wi-Fi 잠금 해제)
+- **왜**: 테무 안경 **PEJE M08T**(`M08T_E158`)가 `deviceAuthRequired` 펌웨어라 사진·영상·Wi-Fi 시작 명령이 1바이트 거절(`03`)로 막혔다.
+  이 펌웨어는 서버가 서명한 RSA 티켓(cmd 0x72)만 받는데, 1.0.4는 `HEYCYAN_AUTH_*`가 빈 빌드여서 서버 경로가 꺼져 있었고
+  `ACTIVATION_UNAVAILABLE`로 끝났다. 순정 앱 로그인 없이 게스트 세션으로 티켓을 받게 한다.
+- **라이브 실측(2026-12-18 01:0x KST, `hw.qlifesnap.com/future/`)** — 스크립트 `work/heycyan-guest-live/probe*.py`:
+  - `POST encryption/getGlassesKey` (token 헤더 없이, `app=PrismPro`) → `retCode 0`, `signatureVersion 2`, `keyId`(UUID),
+    `encryptedAESKey`, `iv`, `encryptedApiKey`, `guestId`(`g_…`), `guestJwt`(24h, type `guest`). RSA-OAEP **SHA-256 + MGF1-SHA-1** 로
+    32바이트 AES 키가 풀리고(코드 기본값 그대로), AES-GCM으로 43자 서명키가 풀린다.
+  - `POST sdk/ai/device/ticket` — `token: <guestJwt>` **와 `X-Guest-Id: <guestId>`** 를 함께 보내야 `200`
+    (`X-Guest-Id` 없으면 `401 "Login JWT required for this endpoint"`, 토큰 없으면 `401 "Login JWT required"`).
+    응답은 `ticketIssued`(디바이스 에폭, 지금), `ticketExpires`(+48h), `ticketSignature` 256바이트(RSA-2048).
+  - `POST sdk/ai/device/auth` — `token: <guestJwt>` 만으로 `200`, `expires`(+5분), `signature` 256바이트.
+  - 서명 규격(7줄 정규화 문자열 + HMAC-SHA256 hex, 헤더 `X-Signature-Version/X-Key-Id/X-Nonce/X-Timestamp/X-Signature/token`)은
+    코드 그대로 실제 `200`을 받았다 → 수정 불필요. 디바이스 에폭 차이 `946656000`도 서버 값과 일치(issued == 지금).
+- **고친 파일**:
+  - `HeyCyanServerAuthConfig.kt`: `accountToken`을 선택값으로(`isGuest`), `isProvisioned`는 base URL+app id만 보게,
+    `GUEST`(base `https://hw.qlifesnap.com/future/`, alt `https://hwapi1.qcwxwire.com/glasses/`, app `PrismPro`) 추가.
+  - `HeyCyanServerAuthBindings.kt`: 빌드 값이 비면 `GUEST` 기본값으로 채움, 게스트면 토큰을 만들지 않고 빈 값(=token 헤더 생략).
+  - `HeyCyanServerAuthClient.kt`: 게스트면 getGlassesKey에 `token` 헤더를 **아예 안 붙임**, `parseGlassesKey`가 `guestId`를 들고,
+    서명 요청에 `X-Guest-Id` 추가, `TOKEN_REJECTED`면 캐시한 자격증명을 버려 다음에 다시 발급받게.
+  - `HeyCyanAppCredentials.kt`: `guestId` 필드.
+  - 테스트: `HeyCyanGuestConfigTest`·`HeyCyanServerAuthClientGuestTest` 신설(게스트 흐름 전체를 스크립트 서버로 검증),
+    `HeyCyanDeviceTokenTest` 삭제(토큰 자동 발급 없음), `HeyCyanServerAuthClientGetGlassesKeyTest`의 provisioned 조건 수정.
+- `build.gradle`: `versionCode = 6`, `versionName = "1.0.5"`. `HEYCYAN_AUTH_*` 주석을 게스트 기본값 설명으로.
+- **실기기에서 확인할 것**: M08T_E158에 붙었을 때 `grum-log.sh`에 `HeyCyanOfflineAuth` 로그로
+  `type=cache-miss → challenge:16B → fetched-ticket → gate-opened`(또는 `auth-rejected`)가 찍히는지, 그리고 사진·영상·Wi-Fi가 실제로 열리는지.
+  서버 쪽은 검증됐지만 **안경 펌웨어가 이 티켓을 받아들이는지는 실기기에서만 확인된다**.
 
 ### 2026-12-17 23:5x · 피클 · 1.0.4 — M08T 기기 인식 (PEJE 안경)
 - **왜**: 승룡님의 새 테무 안경이 블루투스 이름 `M08T_E158`로 잡히는데 구름 안경이 "다른 기기"로만 보고 붙지 못했다

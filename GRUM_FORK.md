@@ -96,6 +96,21 @@ Worker Secret `GLASSES_API_KEY` 등록이 필요합니다 (값은 앱 설정에�
 - **주소 방어**: 기본 URL에 `/v1/chat/completions`나 `/v1/models`까지 붙여 넣어도 경로가 겹치지 않는다
   (`OpenAiCompatible.serverBaseUrl`).
 
+## 구름 안경 1.0.5 (2026-12-18) — 게스트 서버 인증 (M08T_E158 사진·영상·Wi-Fi 잠금 해제)
+
+- 새 펌웨어(`deviceAuthRequired`) 계열은 사진·영상·Wi-Fi 시작 명령을 서버가 서명한 RSA 티켓(cmd 0x72) 없이는
+  1바이트 거절로 막는다. 그 티켓을 **순정 앱 계정 로그인 없이** 받도록 게스트 경로를 기본으로 켰다.
+- 실측(2026-12-18, `hw.qlifesnap.com/future/`): 토큰 없는 `encryption/getGlassesKey`(app `PrismPro`)가
+  `guestJwt`·`guestId`·서명키를 발급 → `sdk/ai/device/ticket`에 `token: guestJwt` + `X-Guest-Id: guestId`로 `200`,
+  48시간 티켓(256바이트 RSA 서명) / `sdk/ai/device/auth`는 5분 토큰. 서명 규격·RSA-OAEP(SHA-256 + MGF1-SHA-1)·
+  디바이스 에폭 차이는 기존 코드 그대로 맞았다.
+- `HeyCyanServerAuthConfig`: `accountToken` 선택(`isGuest`), base URL+app id만 있으면 `isProvisioned`,
+  `GUEST` 기본값(base `https://hw.qlifesnap.com/future/`, alt `https://hwapi1.qcwxwire.com/glasses/`, app `PrismPro`).
+- `HeyCyanServerAuthBindings`: 빌드 값이 비면 위 기본값, 게스트면 토큰 헤더 생략(기기별 임의 토큰 발급 중단).
+- `HeyCyanServerAuthClient`: 게스트면 getGlassesKey에 `token` 헤더 없음, 서명 요청에 `X-Guest-Id`,
+  `TOKEN_REJECTED`면 자격증명을 버리고 다음 호출에서 재발급.
+- versionCode 6 / versionName 1.0.5. 서버 쪽은 라이브 검증됐고, 안경 펌웨어의 티켓 수락 여부는 실기기에서 확인해야 한다.
+
 ## 구름 안경 1.0.4 (2026-12-17) — M08T(PEJE) 기기 인식
 
 - 승룡님의 새 테무 안경이 `M08T_E158`로 광고되는데 분류기가 `M02S`/`A02S`만 알아 \"다른 기기\"로 보였다.
