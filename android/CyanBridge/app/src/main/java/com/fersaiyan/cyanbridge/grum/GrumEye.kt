@@ -74,7 +74,18 @@ object GrumEye {
         val savedTitle: String? = null,
         val error: String? = null,
         val quiet: Boolean = false,
-    )
+    ) {
+        /** The shared home screen's own type, filled by name (the two are the same shape). */
+        fun toUi(): com.fersaiyan.cyanbridge.shared.ui.grum.GrumEyeUi =
+            com.fersaiyan.cyanbridge.shared.ui.grum.GrumEyeUi(
+                busy = busy,
+                stage = stage,
+                answer = answer,
+                savedTitle = savedTitle,
+                error = error,
+                quiet = quiet,
+            )
+    }
 
     private val _state = MutableStateFlow(EyeState())
     val state: StateFlow<EyeState> = _state.asStateFlow()

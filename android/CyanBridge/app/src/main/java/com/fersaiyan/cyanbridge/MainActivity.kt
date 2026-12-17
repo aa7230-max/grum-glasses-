@@ -992,7 +992,7 @@ class MainActivity : AppCompatActivity() {
                 onAiChoice = ::chooseGrumAi,
                 link = grumLinkUi(),
                 onScanList = ::openGrumDeviceList,
-                eye = grumEyeState,
+                eye = grumEyeState.toUi(),
                 onLook = { com.fersaiyan.cyanbridge.grum.GrumEye.look(this) },
                 onRemember = { com.fersaiyan.cyanbridge.grum.GrumEye.remember(this) },
                 onQuiet = { on -> com.fersaiyan.cyanbridge.grum.GrumEye.setQuiet(this, on) },
