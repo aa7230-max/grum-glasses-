@@ -158,8 +158,8 @@ android {
         // Meta DAT declares minSdk 29.
         minSdk = 29
         targetSdk = 36
-        versionCode = 5
-        versionName = "1.0.4"
+        versionCode = 6
+        versionName = "1.0.5"
         if (testAbi != null && !testAbi.trim().isEmpty()) {
             ndk.abiFilters.add(testAbi.trim())
         }
@@ -186,10 +186,12 @@ android {
         buildConfigField "String", "OPENAI_API_KEY", "\"${openAiKey}\""
 
         // HeyCyan server-ticket auth (glasses command-gate unlock via the vendor's own signing server).
-        // All four are injected at build time (Gradle property / local.properties / CI secret) and are
-        // EMPTY by default, so a clean build ships the feature inert. The signing key itself is fetched
-        // at runtime from encryption/getGlassesKey using HEYCYAN_AUTH_TOKEN; only the base URL, app id
-        // and token are needed here. Do not commit real values.
+        // Each of these can be injected at build time (Gradle property / local.properties / CI secret);
+        // left empty, the app falls back to the vendor's public global endpoints and app id
+        // (HeyCyanServerAuthConfig.GUEST) and starts a token-less GUEST session, so a stock build can
+        // obtain a server-signed device-auth ticket without any account or committed credential. A real
+        // account token in HEYCYAN_AUTH_TOKEN makes the session account-bound instead. Do not commit
+        // real secrets.
         // A Gradle property (-P, gradle.properties, ORG_GRADLE_PROJECT_*) wins; otherwise local.properties.
         def heyCyanAuth = { String name -> project.findProperty(name) ?: localProperties.getProperty(name, "") }
         def heyCyanAuthBaseUrl = heyCyanAuth("HEYCYAN_AUTH_BASE_URL")

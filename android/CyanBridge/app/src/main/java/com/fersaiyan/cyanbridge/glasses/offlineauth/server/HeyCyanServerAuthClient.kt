@@ -22,16 +22,21 @@ import javax.crypto.spec.SecretKeySpec
  * endpoints require:
  *
  *  - Bootstrap `POST {base}encryption/getGlassesKey` with our generated RSA-2048 public key and the
- *    configured app id. That endpoint is exempt from the v2 signature and is authenticated only by
- *    the account/guest token; it returns a per-session key id, an RSA-OAEP-wrapped AES key, and an
- *    AES-GCM-wrapped 43-character signing key, which we unwrap with the in-memory private key.
+ *    configured app id. That endpoint is exempt from the v2 signature and needs no account: with a
+ *    blank [HeyCyanServerAuthConfig.accountToken] no `token` header is sent and the server issues a
+ *    **guest** session (a `guestJwt` + `guestId` alongside the key material). It returns a per-session
+ *    key id, an RSA-OAEP-wrapped AES key, and an AES-GCM-wrapped 43-character signing key, which we
+ *    unwrap with the in-memory private key.
  *  - `POST {base}sdk/ai/device/ticket` (and `.../device/auth`) with a **plaintext JSON** body
- *    `{"mac","challenge"}` and the signed headers from [HeyCyanRequestSigner]. Response is plaintext
- *    JSON `DeviceAuthData`; `signature`/`ticketSignature` base64-decode to the 256-byte RSA signature.
+ *    `{"mac","challenge"}` and the signed headers from [HeyCyanRequestSigner]. Guest sessions present
+ *    the issued `guestJwt` as `token` and, for the offline ticket endpoint, the `guestId` as
+ *    `X-Guest-Id` (verified live on 2026-12-18: without `X-Guest-Id` that endpoint answers 401
+ *    "Login JWT required", with it 200 + a 48 h `ticketSignature`). Response is plaintext JSON
+ *    `DeviceAuthData`; `signature`/`ticketSignature` base64-decode to the 256-byte RSA signature.
  *
  * No HeyCyan secret is ever hard-coded here: the signing key is issued at runtime by getGlassesKey and
- * kept only in memory. The only build-time credential is the account/guest token that starts the
- * chain (supplied via build config).
+ * kept only in memory. A build-time account token is optional; without one the chain starts as a
+ * token-less guest session.
  *
  * NOTE: the RSA unwrap uses `RSA/ECB/OAEPWithSHA-256AndMGF1Padding`; the MGF1 inner digest is
  * parameterized by [oaepMgf1Digest] (default SHA-1). Change it if a deployment requires SHA-256.
@@ -54,6 +59,26 @@ class HeyCyanServerAuthClient(
         withContext(Dispatchers.IO) { fetch("sdk/ai/device/auth", mac, challenge, offline = false) }
 
     private fun fetch(path: String, mac: String, challenge: ByteArray, offline: Boolean): ServerSignedTicket {
+        try {
+            return fetchWithCredentials(path, mac, challenge, offline)
+        } catch (e: HeyCyanServerAuthException) {
+            // A stale/refused session credential (a guest JWT lives 24 h) must not be reused: drop it so
+            // the next attempt bootstraps again from getGlassesKey.
+            if (e.reason == HeyCyanServerAuthException.Reason.TOKEN_REJECTED ||
+                e.reason == HeyCyanServerAuthException.Reason.NOT_AUTHORIZED
+            ) {
+                credentials = null
+            }
+            throw e
+        }
+    }
+
+    private fun fetchWithCredentials(
+        path: String,
+        mac: String,
+        challenge: ByteArray,
+        offline: Boolean,
+    ): ServerSignedTicket {
         val creds = ensureCredentials()
         val normalizedMac = HeyCyanTicketCache.normalize(mac)
         val bodyJson = JSONObject()
@@ -70,6 +95,9 @@ class HeyCyanServerAuthClient(
         val reqBuilder = Request.Builder().url(base + path)
             .post(body.toRequestBody("application/json; charset=utf-8".toMediaType()))
         headers.forEach { (k, v) -> reqBuilder.addHeader(k, v) }
+        // Guest sessions must name the guest the JWT was issued to; the offline ticket endpoint rejects
+        // the request with 401 "Login JWT required" when it is missing.
+        if (creds.guestId.isNotBlank()) reqBuilder.addHeader("X-Guest-Id", creds.guestId)
 
         val respBody = http.newCall(reqBuilder.build()).execute().use { resp ->
             val text = resp.body?.string().orEmpty()
@@ -132,13 +160,17 @@ class HeyCyanServerAuthClient(
             .put("type", 1)
             .put("app", config.appId)
             .toString()
-        // getGlassesKey is exempt from the v2 signature (POST /encryption/getGlassesKey); the token
-        // header is the only credential it needs. It returns the per-session signing credential.
+        // getGlassesKey is exempt from the v2 signature (POST /encryption/getGlassesKey): an optional
+        // account token is the only credential it accepts, and without one it issues a guest session.
+        // It returns the per-session signing credential.
         val body = reqJson.toByteArray(Charsets.UTF_8)
-        val req = Request.Builder().url(base + "encryption/getGlassesKey")
+        val reqBuilder = Request.Builder().url(base + "encryption/getGlassesKey")
             .post(body.toRequestBody("application/json; charset=utf-8".toMediaType()))
-            .addHeader("token", config.accountToken)
-            .build()
+        // A guest session sends no token header at all (an empty/unknown one is ignored and answered
+        // with a guest JWT, but omitting it is the documented guest path); an account build sends its
+        // own token, which makes the server issue an account-bound session.
+        if (config.accountToken.isNotBlank()) reqBuilder.addHeader("token", config.accountToken)
+        val req = reqBuilder.build()
         val text = http.newCall(req).execute().use { resp ->
             val t = resp.body?.string().orEmpty()
             if (!resp.isSuccessful) {
@@ -207,6 +239,7 @@ class HeyCyanServerAuthClient(
             // keep using their account token.
             requestToken = guestJwt.ifBlank { config.accountToken },
             expiresAtMs = expiresAtMs,
+            guestId = data.optString("guestId"),
         )
     }
 

@@ -6,8 +6,9 @@ package com.fersaiyan.cyanbridge.glasses.offlineauth.server
  * signed requests.
  *
  * The signing key is short-lived and fetched at runtime; it is never hard-coded or committed. For a
- * guest session, [requestToken] is the server-issued guest JWT; for an account session it falls back
- * to [accountToken].
+ * guest session, [requestToken] is the server-issued guest JWT and [guestId] the server-issued guest id
+ * (`X-Guest-Id`, required by the offline ticket endpoint); for an account session [requestToken] falls
+ * back to [accountToken] and [guestId] stays empty.
  */
 data class HeyCyanAppCredentials(
     val keyId: String,
@@ -16,6 +17,8 @@ data class HeyCyanAppCredentials(
     val requestToken: String = accountToken,
     val apiKey: String = "",
     val expiresAtMs: Long = 0L,
+    /** Server-issued guest id; sent as `X-Guest-Id` on guest sessions, blank for account sessions. */
+    val guestId: String = "",
 ) {
     val isUsable: Boolean
         get() = keyId.isNotBlank() && apiSecret.isNotBlank() && requestToken.isNotBlank()

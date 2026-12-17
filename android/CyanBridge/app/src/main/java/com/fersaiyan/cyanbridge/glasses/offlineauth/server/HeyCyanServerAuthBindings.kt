@@ -15,44 +15,37 @@ class PrefsTicketStore : HeyCyanTicketCache.Store {
     override fun remove(mac: String) = AppPrefs.DeviceProfile.serverAuthTicket[mac].set(null)
 }
 
-/** Reads the build-time HeyCyan auth configuration (empty/inert unless provisioned at build time). */
+/**
+ * Reads the HeyCyan auth configuration. A build property (or CI secret) overrides each field; when the
+ * base URL / app id are not supplied the vendor's public global endpoints and app id
+ * ([HeyCyanServerAuthConfig.GUEST]) are used, so a stock build obtains **guest** credentials from the
+ * vendor's own signing server with nothing baked in but public URLs. A real account token in
+ * `HEYCYAN_AUTH_TOKEN` still switches the session to account-bound.
+ */
 object HeyCyanServerAuthConfigProvider {
     fun fromBuildConfig(): HeyCyanServerAuthConfig {
-        val base = BuildConfig.HEYCYAN_AUTH_BASE_URL
-        val appId = BuildConfig.HEYCYAN_AUTH_APP_ID
-        // Only resolve (and, if needed, mint) the device token for a provisioned build, so a default
-        // build stays inert and never writes a pref.
-        val token = if (base.isNotBlank() && appId.isNotBlank()) deviceToken() else ""
+        val base = BuildConfig.HEYCYAN_AUTH_BASE_URL.ifBlank { HeyCyanServerAuthConfig.GUEST_BASE_URL }
+        val alt = BuildConfig.HEYCYAN_AUTH_ALT_BASE_URL.ifBlank { HeyCyanServerAuthConfig.GUEST_ALT_BASE_URL }
+        val appId = BuildConfig.HEYCYAN_AUTH_APP_ID.ifBlank { HeyCyanServerAuthConfig.GUEST_APP_ID }
+        // Blank token = token-less guest bootstrap: getGlassesKey then answers with a guest JWT that the
+        // signed device-auth requests present. No per-install identity is minted for a guest session,
+        // because the server ignores an unrecognised token anyway (verified live 2026-12-18).
+        val token = BuildConfig.HEYCYAN_AUTH_TOKEN.trim()
         return HeyCyanServerAuthConfig(
             baseUrl = base,
-            altBaseUrl = BuildConfig.HEYCYAN_AUTH_ALT_BASE_URL,
+            altBaseUrl = alt,
             appId = appId,
             accountToken = token,
         )
     }
 
-    /** True when both the manual pref is on and HeyCyan has provisioned our app id. */
+    /** True when both the manual pref is on and the endpoints/app id are known (the default build). */
     fun isActive(): Boolean =
         AppPrefs.DeviceProfile.serverTicketAuthEnabled.get() && fromBuildConfig().isProvisioned
 
     /**
-     * The token sent to getGlassesKey. A real account token baked in at build time wins; otherwise a
-     * per-install 32-hex token is minted once and persisted, so each install is its own identity to the
-     * vendor (no shared guest constant in the app). Minting is atomic and idempotent.
+     * The token sent to getGlassesKey: a real account token baked in at build time, otherwise blank (guest
+     * session). Kept for callers that want to log which mode the build runs in.
      */
-    @Synchronized
-    fun deviceToken(): String {
-        BuildConfig.HEYCYAN_AUTH_TOKEN.takeIf { it.isNotBlank() }?.let { return it }
-        val pref = AppPrefs.DeviceProfile.serverAuthDeviceToken
-        pref.get().takeIf { it.isNotBlank() }?.let { return it }
-        val minted = mintDeviceToken()
-        pref.set(minted)
-        return minted
-    }
-
-    private fun mintDeviceToken(): String {
-        val rnd = java.security.SecureRandom()
-        val hex = "0123456789abcdef"
-        return buildString(32) { repeat(32) { append(hex[rnd.nextInt(16)]) } }
-    }
+    fun deviceToken(): String = BuildConfig.HEYCYAN_AUTH_TOKEN.trim()
 }
