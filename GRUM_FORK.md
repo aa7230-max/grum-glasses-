@@ -95,3 +95,12 @@ Worker Secret `GLASSES_API_KEY` 등록이 필요합니다 (값은 앱 설정에�
   "안경 앱 모음"을 뺐다. 기기 목록은 SKY AG-A1 한 가족만 고르게 하고 Meta 버튼을 없앴다.
 - **주소 방어**: 기본 URL에 `/v1/chat/completions`나 `/v1/models`까지 붙여 넣어도 경로가 겹치지 않는다
   (`OpenAiCompatible.serverBaseUrl`).
+
+## 구름 안경 1.0.4 (2026-12-17) — M08T(PEJE) 기기 인식
+
+- 승룡님의 새 테무 안경이 `M08T_E158`로 광고되는데 분류기가 `M02S`/`A02S`만 알아 \"다른 기기\"로 보였다.
+  `BleDeviceClassifier.HEY_CYAN_MODEL_NAME`을 `^(?:M02S?|M08T|A02S)_|^CY \d{2}_`로 넓혀 M08T 계열을 HeyCyan으로 인식한다
+  (`isBondedGlassesName`도 함께). AQC 미디어 동기화는 전처럼 연결 뒤 펌웨어(`AQC…`)로 켜진다.
+- `PairingScanCheckTest`: `M08T_…`는 모델 이름 증거(CONNECT), 힌트만 있는 `M08_…`는 PROBE로 시험.
+- 스캔 안내·홈 상태·연결 칩의 SKY AG-A1 고정 문구를 HeyCyan 계열 전체로.
+- versionCode 5 / versionName 1.0.4.

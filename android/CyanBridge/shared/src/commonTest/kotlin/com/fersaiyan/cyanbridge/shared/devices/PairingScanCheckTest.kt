@@ -17,8 +17,10 @@ class PairingScanCheckTest {
             // HeyCyan model names are proof enough: no probe (AQC is read from the firmware after connecting).
             Triple(DeviceClass.HEY_CYAN, "M02S_CA12", ScanCheck(ScanCheckAction.CONNECT)),
             Triple(DeviceClass.HEY_CYAN, "CY 01_84CA", ScanCheck(ScanCheckAction.CONNECT)),
+            // M08T was a vendor-list hint only until the owner's unit ("M08T_E158", 2026-12-17) made it a model name.
+            Triple(DeviceClass.HEY_CYAN, "M08T_E158", ScanCheck(ScanCheckAction.CONNECT)),
             // Vendor-list names are only hints: probe.
-            Triple(DeviceClass.HEY_CYAN, "M08T_A95F", ScanCheck(ScanCheckAction.PROBE)),
+            Triple(DeviceClass.HEY_CYAN, "M08_A95F", ScanCheck(ScanCheckAction.PROBE)),
             Triple(DeviceClass.HEY_CYAN, "Some new glasses", ScanCheck(ScanCheckAction.PROBE)),
             // Chosen as Meta / MYVU but they look like camera glasses of another family: warn at once.
             Triple(DeviceClass.META_RAYBAN, "M08T_A95F", ScanCheck(ScanCheckAction.WARN, DeviceClass.HEY_CYAN)),

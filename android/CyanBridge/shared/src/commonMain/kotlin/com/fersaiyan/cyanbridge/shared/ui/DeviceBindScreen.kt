@@ -77,10 +77,10 @@ private val consumerProtocolChoices = listOf(
     DeviceClass.MOYOUNG_W620,
 )
 
-/** 구름 안경's SKY-only scan: what it looks for, and what usually keeps the glasses from answering. */
+/** 구름 안경's single-family scan: what it looks for, and what usually keeps the glasses from answering. */
 private const val SKY_SCAN_HINT =
-    "SKY AG-A1(스카이 핏 AI 글래스)만 찾아요. 안경 전원을 켜고 표시등이 파랗게 깜박이는지 확인하세요. " +
-        "HeyCyan 앱이 켜져 있으면 먼저 꺼 주세요 — 안경은 한 앱에만 붙어요."
+    "HeyCyan 계열 안경(SKY AG-A1, M08T 등)만 찾아요. 안경 전원을 켜고 표시등이 파랗게 깜박이는지 확인하세요. " +
+        "HeyCyan·Prism Pro 앱이 켜져 있으면 먼저 꺼 주세요 — 안경은 한 앱에만 붙어요."
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalResourceApi::class)
 @Composable
@@ -103,7 +103,8 @@ fun DeviceBindScreen(
     /** Accessible mode: glasses only, one tap to connect (AccessibleDeviceBindScreen). */
     accessible: Boolean = AccessibleMode.isOn,
     /**
-     * 구름 안경: the app is for one pair of glasses (SKY AG-A1, HeyCyan protocol). The picker then offers that family
+     * 구름 안경: the app is for one family of glasses (HeyCyan protocol — SKY AG-A1, M08T and other HeyCyan
+     * models). The picker then offers that family
      * only — no Meta setup button, no other brands — and a tapped row connects as HeyCyan without a second dialog.
      */
     skyOnly: Boolean = false,
@@ -278,7 +279,7 @@ fun DeviceBindScreen(
                                             shape = MaterialTheme.shapes.large,
                                         ) {
                                             Text(
-                                                text = if (looksLikeSky) "SKY AG-A1" else "다른 기기",
+                                                text = if (looksLikeSky) "구름 안경" else "다른 기기",
                                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                                                 style = MaterialTheme.typography.labelMedium,
                                             )
@@ -327,9 +328,9 @@ fun DeviceBindScreen(
                                 label = {
                                     if (type == DeviceClass.HEY_CYAN) {
                                         Column {
-                                            Text(if (skyOnly) "SKY AG-A1" else stringResource(Res.string.device_bind_auto_camera_glasses))
+                                            Text(if (skyOnly) "구름 안경" else stringResource(Res.string.device_bind_auto_camera_glasses))
                                             Text(
-                                                if (skyOnly) "스카이 핏 AI 글래스 · HeyCyan" else stringResource(Res.string.device_bind_auto_camera_glasses_hint),
+                                                if (skyOnly) "HeyCyan 계열 안경 · AQC 포함" else stringResource(Res.string.device_bind_auto_camera_glasses_hint),
                                                 style = MaterialTheme.typography.labelSmall,
                                             )
                                         }
@@ -348,7 +349,7 @@ fun DeviceBindScreen(
                     FilledTonalButton(
                         onClick = {
                             if (skyOnly) {
-                                // One tap: the SKY AG-A1 speaks the HeyCyan protocol; no second protocol picker.
+                                // One tap: these glasses speak the HeyCyan protocol; no second protocol picker.
                                 showManualProtocolPicker = false
                                 onConfirmManualProtocol(DeviceClass.HEY_CYAN)
                             } else if (selectedClass == DeviceClass.HEY_CYAN) {
