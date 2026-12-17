@@ -28,7 +28,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * 구름 안경's own scan: find the owner's SKY AG-A1 (HeyCyan protocol), connect to it, and say what happened.
+ * 구름 안경's own scan: find the owner's HeyCyan-protocol glasses (M08T, SKY AG-A1 …), connect to it, and say what happened.
  *
  * The owner asked for this on the home screen (2026-12-13: "내 안경 연결 되어있는지 정확히 스캔하고", before that
  * "구름글레스가 기기인식을 제대로못해"). It uses the same HeyCyan SDK scanner and the same connect path the device
@@ -38,7 +38,7 @@ import kotlinx.coroutines.withTimeoutOrNull
  * Order of attempts:
  * 1. A bonded unit whose name is HeyCyan-protocol glasses (the glasses pair as an audio device, so Android usually
  *    has the bond): connect straight away, no scan.
- * 2. Otherwise scan for up to [SCAN_MS]; the first HeyCyan/SKY AG-A1 advert wins, then connect to its address.
+ * 2. Otherwise scan for up to [SCAN_MS]; the first HeyCyan-family advert wins, then connect to its address.
  * 3. Wait up to [CONNECT_WAIT_MS] for the SDK's link; a timeout leaves a plain reason in [Progress.note].
  */
 object GrumQuickScan {

@@ -12,8 +12,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -22,14 +22,19 @@ import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.Bluetooth
 import androidx.compose.material.icons.outlined.BluetoothDisabled
 import androidx.compose.material.icons.outlined.BluetoothSearching
+import androidx.compose.material.icons.outlined.Bookmark
 import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.outlined.Mic
+import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.PhotoCamera
+import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.SkipNext
+import androidx.compose.material.icons.outlined.SkipPrevious
 import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.material.icons.outlined.Sync
-import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Videocam
+import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -41,6 +46,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -97,19 +103,33 @@ data class GrumLinkUi(
     }
 }
 
+/** 구름이 눈: the last look, the last thing kept, and whether she is only listening (조용한 동행). */
+data class GrumEyeUi(
+    val busy: Boolean = false,
+    /** What is happening right now ("안경으로 사진 찍는 중…"), empty when idle. */
+    val stage: String = "",
+    /** 구름이's last answer about what the glasses saw. */
+    val answer: String? = null,
+    /** The note the last look left in her memory, when it did. */
+    val savedTitle: String? = null,
+    val error: String? = null,
+    val quiet: Boolean = false,
+)
+
+/** The three media keys the glasses can send to whatever music the phone is playing. */
+enum class GrumMusicControl { PLAY_PAUSE, NEXT, PREVIOUS }
+
 /**
- * 구름 안경 home: the whole app as the user sees it. CyanBridge's engine (connection, Live, capture, sync,
- * plugins) stays underneath; its original dashboard is one tap away behind "엔진 설정".
- *
- * The home is also the only AI switch: three chips pick 구름이, 제미나이 or 스카이 기본, and everything below
- * (the Live button, button questions) follows that choice.
+ * 구름 안경 home: the whole app as the owner sees it — 구름이 눈 (look, remember, 조용한 동행), the glasses link,
+ * 구름이랑 라이브, and the four things the glasses themselves do (사진·영상·녹음·음악). CyanBridge's engine stays
+ * underneath for diagnostics only, behind "엔진 설정"; its third-party dashboards, plugins and ads are not on this
+ * screen (owner 2026-12-18: "타사 잔재·광고성 메뉴는 걷어내고 우리가 만든 것만").
  */
 @Composable
 fun GrumGlassesHome(
     state: GlassesDashboardUiState,
     onAction: (GlassesDashboardAction) -> Unit,
     grumLiveReady: Boolean,
-    onTranslate: () -> Unit,
     apps: List<GrumAppSlot>,
     onOpenApp: (GrumAppSlot) -> Unit,
     onOpenEngine: () -> Unit,
@@ -118,27 +138,36 @@ fun GrumGlassesHome(
     link: GrumLinkUi = GrumLinkUi.from(state),
     /** "목록에서 직접 고르기": the full device list, for a unit the quick scan could not find. */
     onScanList: () -> Unit = {},
+    eye: GrumEyeUi = GrumEyeUi(),
+    /** 원터치 시야 질문: one frame, 구름이 answers. */
+    onLook: () -> Unit = {},
+    /** 본 것 기억하기: one frame, kept in her memory. */
+    onRemember: () -> Unit = {},
+    onQuiet: (Boolean) -> Unit = {},
+    onMusic: (GrumMusicControl) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val connected = link.status == GrumLinkStatus.CONNECTED
     Surface(modifier = modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .safeDrawingPadding()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        Header(onOpenEngine)
-        StatusCard(link, state, onAction, onScanList)
-        AiChoices(aiChoice, onAiChoice)
-        LiveButton(connected, grumLiveReady, aiChoice) { onAction(GlassesDashboardAction.StartGeminiLive) }
-        QuickActions(state, connected, onAction, onTranslate)
-        if (state.transfer.isVisible) TransferRow(state, onAction)
-        AppShelf(apps, onOpenApp)
-        Spacer(Modifier.height(24.dp))
-    }
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .safeDrawingPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Header(onOpenEngine)
+            StatusCard(link, state, onAction, onScanList)
+            EyeSection(eye, connected, onLook, onRemember, onQuiet)
+            LiveButton(connected, grumLiveReady, aiChoice) { onAction(GlassesDashboardAction.StartGeminiLive) }
+            MusicCard(onMusic)
+            QuickActions(state, connected, onAction)
+            if (state.transfer.isVisible) TransferRow(state, onAction)
+            AiChoices(aiChoice, onAiChoice)
+            AppShelf(apps, onOpenApp)
+            Spacer(Modifier.height(24.dp))
+        }
     }
 }
 
@@ -147,7 +176,14 @@ private fun Header(onOpenEngine: () -> Unit) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Icon(Icons.Outlined.Cloud, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(28.dp))
         Spacer(Modifier.size(8.dp))
-        Text("구름 안경", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+        Column(Modifier.weight(1f)) {
+            Text("구름 안경", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            Text(
+                "구름이의 눈",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
         TextButton(onClick = onOpenEngine, shapes = ButtonDefaults.shapes(), modifier = Modifier.heightIn(min = 48.dp)) {
             Icon(Icons.Outlined.Tune, contentDescription = null)
             Spacer(Modifier.size(4.dp))
@@ -167,7 +203,6 @@ private fun StatusCard(
     onAction: (GlassesDashboardAction) -> Unit,
     onScanList: () -> Unit,
 ) {
-    val connected = link.status == GrumLinkStatus.CONNECTED
     val busy = link.status == GrumLinkStatus.CONNECTING || link.status == GrumLinkStatus.SCANNING
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
@@ -241,11 +276,124 @@ private fun StatusCard(
     }
 }
 
-/** The three AIs, one tap each. The chosen one stays chosen after a restart (AssistantPrefs.GrumAi.choice). */
+/**
+ * 구름이 눈: the three things that make the glasses her eye — one tap to ask about what is in front of him, one tap
+ * to keep it, and 조용한 동행 so she only looks when called.
+ */
+@Composable
+private fun EyeSection(
+    eye: GrumEyeUi,
+    connected: Boolean,
+    onLook: () -> Unit,
+    onRemember: () -> Unit,
+    onQuiet: (Boolean) -> Unit,
+) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+        shape = RoundedCornerShape(24.dp),
+    ) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    Icons.Outlined.Visibility,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+                Spacer(Modifier.size(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("구름이 눈", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text(
+                        "안경 카메라로 본 것을 구름이가 같이 봐요",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            Button(
+                onClick = onLook,
+                enabled = connected && !eye.busy,
+                shapes = ButtonDefaults.shapes(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 96.dp)
+                    .semantics { contentDescription = "지금 눈으로 보기, 구름이에게 물어보기" },
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("지금 눈으로 보기", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    Text(
+                        if (connected) "한 장 찍어서 구름이에게 물어봐요 · 답은 안경으로 들려요"
+                        else "안경을 먼저 연결해 주세요",
+                        style = MaterialTheme.typography.bodyMedium,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+            }
+            if (eye.busy || eye.stage.isNotBlank()) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (eye.busy) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    Text(
+                        eye.stage.ifBlank { "구름이가 보고 있어요…" },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            FilledTonalButton(
+                onClick = onRemember,
+                enabled = connected && !eye.busy,
+                shapes = ButtonDefaults.shapes(),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+            ) {
+                Icon(Icons.Outlined.Bookmark, contentDescription = null)
+                Spacer(Modifier.size(6.dp))
+                Text("본 것 기억하기")
+            }
+            eye.error?.let { message ->
+                Text(message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            }
+            eye.answer?.let { reply ->
+                Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.secondaryContainer) {
+                    Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            "구름이의 답",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        )
+                        Text(reply, style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+            }
+            eye.savedTitle?.let { title ->
+                Text(
+                    "기억에 남겼어요 · $title",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("조용한 동행", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        "평소엔 조용히 있다가, 부르거나 안경 버튼을 누를 때만 눈 떠서 대답해요",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = eye.quiet,
+                    onCheckedChange = onQuiet,
+                    modifier = Modifier.semantics { contentDescription = "조용한 동행 모드" },
+                )
+            }
+        }
+    }
+}
+
+/** The two AIs, one tap each. The chosen one stays chosen after a restart (AssistantPrefs.GrumAi.choice). */
 @Composable
 private fun AiChoices(selected: GrumAiChoice, onChoice: (GrumAiChoice) -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text("AI 고르기", style = MaterialTheme.typography.titleMedium)
+        Text("답하는 AI", style = MaterialTheme.typography.titleMedium)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             GrumAiChoice.entries.forEach { choice ->
                 AiChoiceCard(choice, chosen = choice == selected, modifier = Modifier.weight(1f)) { onChoice(choice) }
@@ -310,8 +458,7 @@ private fun LiveButton(connected: Boolean, grumLiveReady: Boolean, aiChoice: Gru
                     !connected -> "안경을 먼저 연결해 주세요"
                     aiChoice == GrumAiChoice.GRUM && grumLiveReady -> "말하고, 보여 주고, 같이 찾아봐요"
                     aiChoice == GrumAiChoice.GRUM -> "구름 서버 열쇠가 없어 기본 Gemini로 연결돼요"
-                    aiChoice == GrumAiChoice.GEMINI -> "제미나이와 바로 말해요"
-                    else -> "라이브는 제미나이로 붙어요 · 버튼 질문은 폰 안 모델"
+                    else -> "제미나이와 바로 말해요"
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 textAlign = TextAlign.Center,
@@ -320,12 +467,59 @@ private fun LiveButton(connected: Boolean, grumLiveReady: Boolean, aiChoice: Gru
     }
 }
 
+/** 음악 재생: the phone's player keeps playing, the glasses hear it; these are the standard media keys. */
+@Composable
+private fun MusicCard(onMusic: (GrumMusicControl) -> Unit) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+        shape = RoundedCornerShape(20.dp),
+    ) {
+        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Outlined.MusicNote, contentDescription = null)
+                Spacer(Modifier.size(8.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("음악", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        "폰에서 듣던 음악이 안경으로 나와요",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                MusicButton(Icons.Outlined.SkipPrevious, "이전 곡", Modifier.weight(1f)) {
+                    onMusic(GrumMusicControl.PREVIOUS)
+                }
+                MusicButton(Icons.Outlined.PlayArrow, "재생·멈춤", Modifier.weight(1f)) {
+                    onMusic(GrumMusicControl.PLAY_PAUSE)
+                }
+                MusicButton(Icons.Outlined.SkipNext, "다음 곡", Modifier.weight(1f)) {
+                    onMusic(GrumMusicControl.NEXT)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MusicButton(icon: ImageVector, label: String, modifier: Modifier, onClick: () -> Unit) {
+    FilledTonalButton(
+        onClick = onClick,
+        shapes = ButtonDefaults.shapes(),
+        modifier = modifier.heightIn(min = 56.dp).semantics { contentDescription = label },
+    ) {
+        Icon(icon, contentDescription = null)
+        Spacer(Modifier.size(6.dp))
+        Text(label)
+    }
+}
+
 @Composable
 private fun QuickActions(
     state: GlassesDashboardUiState,
     connected: Boolean,
     onAction: (GlassesDashboardAction) -> Unit,
-    onTranslate: () -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -338,12 +532,9 @@ private fun QuickActions(
                 connected,
                 Modifier.weight(1f),
             ) { onAction(GlassesDashboardAction.ToggleVideo) }
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             QuickTile(Icons.Outlined.Mic, if (state.isAudioRecording) "녹음 중" else "녹음", connected, Modifier.weight(1f)) {
                 onAction(GlassesDashboardAction.StartAudioRecording)
             }
-            QuickTile(Icons.Outlined.Translate, "번역", connected, Modifier.weight(1f), onTranslate)
         }
         OutlinedButton(
             onClick = { onAction(GlassesDashboardAction.StartSync) },
@@ -395,7 +586,7 @@ private fun AppShelf(apps: List<GrumAppSlot>, onOpenApp: (GrumAppSlot) -> Unit) 
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Outlined.Apps, contentDescription = null)
             Spacer(Modifier.size(8.dp))
-            Text("앱", style = MaterialTheme.typography.titleMedium)
+            Text("우리 앱", style = MaterialTheme.typography.titleMedium)
         }
         apps.forEach { app ->
             Card(
@@ -413,16 +604,15 @@ private fun AppShelf(apps: List<GrumAppSlot>, onOpenApp: (GrumAppSlot) -> Unit) 
 }
 
 /**
- * The shelf every install starts with. Only what the owner asked to keep (2026-12-13: "다른 광고나 불필요한건 다
- * 삭제"): the 구름 app, the glasses' own conversation history, the files it brought in, and the AI/server settings.
+ * The shelf every install starts with: only the owner's own things (2026-12-18: "다른 앱은 우리가 만들어서 넣는거로만").
+ * The 구름 app, the glasses' own conversation history, the files it brought in, and the 구름 server settings.
  * New apps are added here (and in the host's [onOpenApp]).
  */
 fun defaultGrumApps(): List<GrumAppSlot> = listOf(
-    GrumAppSlot("grum-server", "구름 서버", "주소·열쇠·연결 테스트·업데이트"),
     GrumAppSlot("clover", "구름앱 열기", "대화 기록·구름이 방·구름 월드"),
     GrumAppSlot("chats", "안경 대화 기록", "안경으로 물어본 것과 답"),
     GrumAppSlot("media", "사진·영상·녹음", "안경에서 가져온 파일"),
-    GrumAppSlot("settings", "AI·구름 서버 설정", "구름 서버, 언어, 엔진 설정"),
+    GrumAppSlot("grum-server", "구름 서버 설정", "주소·열쇠·연결 테스트·업데이트"),
 )
 
 /** Where a built-in shelf slot opens inside the engine; null for slots the host opens itself. */
