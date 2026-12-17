@@ -200,7 +200,7 @@ fun SettingsScreen(
     /** Accessible mode opens the simple settings page (AccessibleSettingsScreen) first. */
     accessible: Boolean = AccessibleMode.isOn,
     /**
-     * 구름 안경: the home screen owns the AI choice (구름이 / 제미나이 / 스카이 기본), so the subscription card, the
+     * 구름 안경: the home screen owns the AI choice (구름이 / 제미나이), so the subscription card, the
      * provider picker and Tasker are not offered here at all — nothing on this screen sells anything.
      */
     grumMinimal: Boolean = false,

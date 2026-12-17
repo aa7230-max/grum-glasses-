@@ -79,7 +79,7 @@ private val consumerProtocolChoices = listOf(
 
 /** 구름 안경's single-family scan: what it looks for, and what usually keeps the glasses from answering. */
 private const val SKY_SCAN_HINT =
-    "HeyCyan 계열 안경(SKY AG-A1, M08T 등)만 찾아요. 안경 전원을 켜고 표시등이 파랗게 깜박이는지 확인하세요. " +
+    "구름 안경(HeyCyan 계열, M08T 등)만 찾아요. 안경 전원을 켜고 표시등이 파랗게 깜박이는지 확인하세요. " +
         "HeyCyan·Prism Pro 앱이 켜져 있으면 먼저 꺼 주세요 — 안경은 한 앱에만 붙어요."
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalResourceApi::class)
@@ -103,7 +103,7 @@ fun DeviceBindScreen(
     /** Accessible mode: glasses only, one tap to connect (AccessibleDeviceBindScreen). */
     accessible: Boolean = AccessibleMode.isOn,
     /**
-     * 구름 안경: the app is for one family of glasses (HeyCyan protocol — SKY AG-A1, M08T and other HeyCyan
+     * 구름 안경: the app is for one family of glasses (HeyCyan protocol — M08T, SKY AG-A1 and other HeyCyan
      * models). The picker then offers that family
      * only — no Meta setup button, no other brands — and a tapped row connects as HeyCyan without a second dialog.
      */

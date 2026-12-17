@@ -848,6 +848,9 @@ class MainActivity : AppCompatActivity() {
 
     private val grumLinkScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
+    /** 구름이 눈: the last look, the last thing kept and 조용한 동행, as [com.fersaiyan.cyanbridge.grum.GrumEye] has it. */
+    private var grumEyeState by mutableStateOf(com.fersaiyan.cyanbridge.grum.GrumEye.EyeState())
+
     /**
      * Follows the link the way the rest of the app does: [GlassesLinkState] (event driven, every family) plus a poll
      * of the HeyCyan SDK's own flag, so the home never says "연결됨" on a stale label and never keeps "연결하는 중"
@@ -855,6 +858,11 @@ class MainActivity : AppCompatActivity() {
      */
     private fun startGrumLinkTracking() {
         grumAiChoice = com.fersaiyan.cyanbridge.grum.GrumAiMode.choice(this)
+        grumEyeState = com.fersaiyan.cyanbridge.grum.GrumEye.state.value
+        com.fersaiyan.cyanbridge.grum.GrumEye.refresh(this)
+        grumLinkScope.launch {
+            com.fersaiyan.cyanbridge.grum.GrumEye.state.collect { state -> grumEyeState = state }
+        }
         grumLinkScope.launch {
             com.fersaiyan.cyanbridge.glasses.GlassesLinkState.connected.collect { connected ->
                 if (connected) {
@@ -921,7 +929,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
-     * The home's "안경 찾기": scan here for the SKY AG-A1 and connect, instead of opening the picker. Permission and the
+     * The home's "안경 찾기": scan here for the owner's HeyCyan glasses (M08T 등) and connect, instead of opening the picker. Permission and the
      * Bluetooth switch are handled around it; the full list stays one tap away ([openGrumDeviceList]).
      */
     private fun scanForGrumGlasses() {
@@ -977,7 +985,6 @@ class MainActivity : AppCompatActivity() {
                 state = dashboardState,
                 onAction = ::handleGrumHomeAction,
                 grumLiveReady = com.fersaiyan.cyanbridge.ai.live.GrumLive.active(this),
-                onTranslate = { com.fersaiyan.cyanbridge.plugins.handsfreetranslator.HandsFreeTranslatorService.start(this) },
                 apps = com.fersaiyan.cyanbridge.shared.ui.grum.defaultGrumApps(),
                 onOpenApp = ::openGrumApp,
                 onOpenEngine = { showEngineDashboard = true },
@@ -985,6 +992,11 @@ class MainActivity : AppCompatActivity() {
                 onAiChoice = ::chooseGrumAi,
                 link = grumLinkUi(),
                 onScanList = ::openGrumDeviceList,
+                eye = grumEyeState.toUi(),
+                onLook = { com.fersaiyan.cyanbridge.grum.GrumEye.look(this) },
+                onRemember = { com.fersaiyan.cyanbridge.grum.GrumEye.remember(this) },
+                onQuiet = { on -> com.fersaiyan.cyanbridge.grum.GrumEye.setQuiet(this, on) },
+                onMusic = { control -> com.fersaiyan.cyanbridge.grum.GrumMusic.handle(this, control) },
             )
             GlassesRootDialogs()
             return

@@ -96,6 +96,24 @@ Worker Secret `GLASSES_API_KEY` 등록이 필요합니다 (값은 앱 설정에�
 - **주소 방어**: 기본 URL에 `/v1/chat/completions`나 `/v1/models`까지 붙여 넣어도 경로가 겹치지 않는다
   (`OpenAiCompatible.serverBaseUrl`).
 
+## 구름 안경 1.0.6 (2026-12-18) — 구름이 눈 전용 앱 (홈 다이어트 · 눈 3기능 · 음악)
+
+- 승룡님 지시(2026-12-18 01:03~05): "완전 우리식대로 구름 글래스화", 남는 기능은 연결·라이브·사진·영상·녹음·음악재생,
+  "다른 앱은 우리가 만들어서 넣는거로만", 눈 3기능(원터치 시야 질문 · 본 것 기억하기 · 조용한 동행).
+- **1.0.5 게스트 서버 인증은 전혀 만지지 않았다**(`HeyCyanServerAuth*`, `M08T` 인식 그대로).
+- 첫 화면 재구성(`GrumGlassesHome.kt`): 맨 위 **구름이 눈** 카드(지금 눈으로 보기 · 본 것 기억하기 · 조용한 동행),
+  연결, 구름이랑 라이브, 음악(미디어 키), 사진·영상·녹음·가져오기, AI 칩 2개, "우리 앱" 칸.
+  번역 타일은 첫 화면에서 뺐고 엔진 설정 뒤에만 남는다. 타사 잔재 라벨("스카이 기본") 폐지 — 저장된 `sky`는 구름이로 회귀.
+- **`grum/GrumEye.kt`** (신설): 프레임 1장(`GlassesAiPhotoCapture`) → `POST /v1/glasses/live/grum-turn`
+  (무료 구름이 답 + 무료 목소리 mp3; 실패 시 같은 열쇠의 `/v1/chat/completions`, 그다음은 폰 TTS).
+  기억은 `/v1/glasses/live/tool` `add_note`(폴더 "구름이 눈", 제목에 시각) — 서버가 못 받으면 폰
+  `files/grum_eye_memory.jsonl`에 남기고 "(폰에 남김)"으로 표시. 조용한 동행은 Live를 끄고 `aiVoiceWake`를 켜 둔다.
+- **`grum/GrumMusic.kt`** (신설): `AudioManager.dispatchMediaKeyEvent` 재생/멈춤·이전·다음 — 폰의 실제 재생 앱이 받고
+  소리는 연결된 안경으로 나간다. 앱이 플레이어를 대신하지 않는다.
+- **`shared/eye/GrumEyeScript.kt`** (신설): 눈이 보내는 문구·기억 제목/본문·들려줄 답 다듬기(순수 Kotlin, 테스트 대상).
+- 테스트: `GrumEyeScriptTest`(6) + `GrumAiChoiceTest`(2, sky 회귀 포함) — jvmcheck에서 8건 통과.
+- versionCode 7 / versionName 1.0.6.
+
 ## 구름 안경 1.0.5 (2026-12-18) — 게스트 서버 인증 (M08T_E158 사진·영상·Wi-Fi 잠금 해제)
 
 - 새 펌웨어(`deviceAuthRequired`) 계열은 사진·영상·Wi-Fi 시작 명령을 서버가 서명한 RSA 티켓(cmd 0x72) 없이는

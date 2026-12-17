@@ -86,6 +86,8 @@ class MyApplication : Application(){
         runCatching { com.fersaiyan.cyanbridge.grum.GrumAiMode.apply(this) }
         // The glasses bridge follows the link for the whole process (docs/GLASS_BRIDGE_API.md).
         runCatching { com.fersaiyan.cyanbridge.grum.GrumGlassBridge.start(this) }
+        // 구름이 눈: picks up the saved 조용한 동행 mode and keeps a speaker ready for its answers.
+        runCatching { com.fersaiyan.cyanbridge.grum.GrumEye.refresh(this) }
         // A preparation deferred because another model was loaded runs once that one is unloaded (app visible).
         com.fersaiyan.cyanbridge.localmodels.session.LocalChatSessionManager.modelUnloadedListener = {
             com.fersaiyan.cyanbridge.localmodels.readiness.LocalModelReadinessMonitor.onModelUnloaded(this)
