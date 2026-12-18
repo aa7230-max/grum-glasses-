@@ -47,11 +47,11 @@ class HeyCyanServerAuthClientGetGlassesKeyTest {
 
     @Test
     fun getGlassesKeyIsUnsignedAndUsesTheToken() = runBlocking {
-        var captured: Request? = null
-        var capturedBody = ByteArray(0)
+        val captured = mutableListOf<Request>()
+        val bodies = mutableListOf<ByteArray>()
         val http = OkHttpClient.Builder().addInterceptor(Interceptor { chain ->
-            captured = chain.request()
-            capturedBody = Buffer().also { chain.request().body!!.writeTo(it) }.readByteArray()
+            captured += chain.request()
+            bodies += Buffer().also { chain.request().body!!.writeTo(it) }.readByteArray()
             Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(401).message("x")
                 .body("""{"retCode":401}""".toResponseBody("application/json".toMediaType())).build()
         }).build()
@@ -59,18 +59,24 @@ class HeyCyanServerAuthClientGetGlassesKeyTest {
         val result = runCatching { HeyCyanServerAuthClient(config, http = http).fetchTicket("D49E3F257A01", ByteArray(16)) }
         assertTrue("the 401 stops the flow", result.isFailure)
 
-        assertNotNull(captured)
-        val req = captured!!
+        // 1.0.7: a refused account token is retried once without the token header (guest session), so a
+        // build with a stale baked token still reaches the glasses instead of failing the unlock.
+        assertEquals("one account attempt and one guest retry", 2, captured.size)
+
+        val req = captured[0]
         assertEquals("/future/encryption/getGlassesKey", req.url.encodedPath)
         assertNull(req.header("X-Signature-Version"))
         assertNull(req.header("X-Key-Id"))
         assertEquals("guest-token", req.header("token"))
 
-        val json = JSONObject(String(capturedBody))
+        val json = JSONObject(String(bodies[0]))
         assertEquals("glassesKey", json.getString("keyType"))
         assertEquals("CyanBridge", json.getString("app"))
         assertEquals(1, json.getInt("type"))
         assertTrue(json.getString("publicKey").isNotBlank())
+
+        assertNull("the guest retry sends no token header", captured[1].header("token"))
+        assertEquals("/future/encryption/getGlassesKey", captured[1].url.encodedPath)
     }
 
     @Test

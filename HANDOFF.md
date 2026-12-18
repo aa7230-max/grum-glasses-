@@ -3,9 +3,14 @@
 규칙은 `CLAUDE.md`. 새 기록은 **최근 기록** 맨 위에 날짜·시간과 함께 추가하고, 오래된 기록은 그대로 아래로 내려 주세요.
 자세한 변경 내역은 `GRUM_FORK.md`.
 
-## 지금 상태 (2026-12-18 06:0x)
+## 지금 상태 (2026-12-18 12:2x)
 
-- 앱: 구름 안경 `com.seacat.grumeyes` 1.0.6 (versionCode 7, main), 예전 "구름 글라스"(`com.seacat.grumglasses`)와는 별도 앱.
+- 앱: 구름 안경 `com.seacat.grumeyes` 1.0.7 (versionCode 8, main), 예전 "구름 글라스"(`com.seacat.grumglasses`)와는 별도 앱.
+- **1.0.7 인증 수정**: 1.0.6 실기기 로그 `server-error:TOKEN_REJECTED`의 원인은 **게스트 세션이 없는 지역(alt) 호스트**였다.
+  `HeyCyanServerAuthClient(globalRegion = true)` 기본값이 `baseUrlFor(true)`로 `hwapi1.qcwxwire.com/glasses/`를 골랐고,
+  그 호스트는 토큰 없는 `getGlassesKey`에도 `{"retCode":401,"message":"Not logged in yet or token has expired"}`를 준다
+  (2026-12-18 이 워크스페이스에서 실측, `work/heycyan-guest-live/probe4.py`). 주 호스트 `hw.qlifesnap.com/future/`는 같은
+  방식으로 200 + 48시간 티켓이 나온다. 이제 게스트 세션은 주 호스트로만 가고, alt는 계정 토큰이 있을 때만 쓴다.
 - 설치: 삼성 기기가 직접 설치를 "악성 앱 의심"으로 막음 → 무선 디버깅 ADB로만 설치. `tools/grum-update.sh`가 최신 빌드를 받아 설치.
 - 기기: 승룡님 폰 SM-F966N, 안경 **PEJE M08T**(`M08T_E158`, 테무 44,840원, 동반 앱 Prism Pro — HeyCyan/Oudmon 플랫폼, AQC 펌웨어).
   예전 SKY AG-A1은 2026-12-13 반품.
@@ -42,6 +47,33 @@
 - 같은 안경에 앱 둘(HeyCyan·예전 구름 글라스·구름 안경)이 붙으면 서로 끊는다.
 
 ## 최근 기록
+
+### 2026-12-18 12:2x · 피클 · 1.0.7 — 인증 401 원인 규명(alt 호스트) + 상세 로깅 + 게스트 폴백
+- **왜**: 승룡님 실기기 `M08T_E158` 로그가 `server-gate: challenge:16B` → `server-error:TOKEN_REJECTED` →
+  `offline unlock result=TRANSPORT_ERROR (server=true)`. `HeyCyanServerGateUnlocker.kt`가 `e.reason`만 찍고 `e.message`를
+  버려서 어느 단계(getGlassesKey / sdk/ai/device/ticket)가 401인지 알 수 없었다.
+- **원인(실측)**: `work/heycyan-guest-live/probe4.py`로 두 호스트를 앱과 같은 순서로 호출.
+  - `https://hw.qlifesnap.com/future/` → `getGlassesKey` **200**(guestJwt·guestId·signatureVersion 2) → `device/ticket` **200**
+    (`ticketIssued`/`ticketExpires` 48 h, `ticketSignature` 256 B), `device/auth`도 200.
+  - `https://hwapi1.qcwxwire.com/glasses/` → `getGlassesKey` **200 + retCode 401 "Not logged in yet or token has expired"**.
+    즉 alt 호스트에는 게스트 경로가 없다. 1.0.5/1.0.6은 `globalRegion = true` 기본값 때문에 **모든** 요청을 alt로 보냈다.
+  - CI는 `HEYCYAN_AUTH_TOKEN`을 넣지 않으므로 "빌드 계정 토큰" 문제는 아니었다(그래도 폴백은 넣음).
+- **바꾼 것**
+  - `HeyCyanServerAuthClient`: 세션을 `Session(creds, baseUrl)`로 들고 다니며 **게스트 세션은 `config.baseUrl`(주 호스트)로만**
+    통신, 계정 세션만 `baseUrlFor(globalRegion)`(alt). 폴백으로 호스트가 바뀌어도 서명 요청은 자기를 발급한 호스트로 간다.
+  - `provision()` 게스트 폴백: 계정 토큰이 `TOKEN_REJECTED`면 `token` 헤더 없이 **1회** 재시도(`getGlassesKey: retrying once as a guest`).
+  - 로깅(`logger` 주입 → `Log.i("HeyCyanOfflineAuth", "server-auth: ...")`): 요청 URL·target·정규화 전/후 MAC·challenge 길이·
+    `isGuest`·`keyId`·`guestId` 유무·`requestToken`(길이+앞 6자만)·전송 헤더 목록·HTTP 코드·retCode/서버 메시지/`data` 필드 이름·
+    티켓 issued/expires/서명 길이. 토큰 원문은 절대 찍지 않음(getGlassesKey 본문에는 guestJwt가 있어 요약만 남김).
+  - `HeyCyanServerGateUnlocker`: `server-error:<REASON> detail=<URL·HTTP 코드·응답 본문>` 별도 줄 + 직전 상태
+    `ticket-request:ticket mac=<원본> normalizedMac=<정규화>` · `fetched-ticket: ...` · `present-ticket: ...`.
+  - `HeyCyanOfflineAuthCoordinator`: 한 번에 `server-auth-config: base=... alt=... app=... token=(guest|len=N) mac=...`.
+- **테스트**: `work/jvmcheck/run107.sh`(JRE 17 + kotlinc 2.1.0, Robolectric 제거) **54건 전부 통과** — 기존 49 + 신규
+  `HeyCyanServerAuthGuestFallbackTest` 5건(게스트는 alt 호스트를 안 씀 / 계정 세션은 alt 유지 / 폴백이 정확히 2회·게스트는 주 호스트 /
+  예외 메시지에 URL·HTTP 코드·서버 본문 / 티켓 단계 예외가 엔드포인트를 지목). `run107coord.sh`로 코디네이터 안드로이드 스텁 타입체크 통과.
+- `versionCode = 8`, `versionName = "1.0.7"`.
+- **실기기에서 확인할 것**: 1.0.7을 깔고 `grum-log.sh`로 `server-gate: getGlassesKey: url=https://hw.qlifesnap.com/future/...`,
+  `device-auth: ... HTTP 200`, `gate-opened`가 찍히는지. 사진·영상·Wi-Fi 시작이 열리는지.
 
 ### 2026-12-18 06:xx · 피클 · 1.0.6 — 구름이 눈 전용 앱 개편 (홈 다이어트 + 눈 3기능 + 음악)
 - **왜**: 승룡님 2026-12-18 01:03~01:05 "완전 우리식대로 구름 글래스화 … 사진 영상 녹음 음악재생 … 다른 앱은 우리가

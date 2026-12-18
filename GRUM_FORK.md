@@ -114,6 +114,23 @@ Worker Secret `GLASSES_API_KEY` 등록이 필요합니다 (값은 앱 설정에�
 - 테스트: `GrumEyeScriptTest`(6) + `GrumAiChoiceTest`(2, sky 회귀 포함) — jvmcheck에서 8건 통과.
 - versionCode 7 / versionName 1.0.6.
 
+## 구름 안경 1.0.7 (2026-12-18) — 인증 401 원인 규명(alt 호스트) + 상세 로깅 + 게스트 폴백
+
+- 1.0.6 실기기(`M08T_E158`) 로그는 `server-gate: challenge:16B` → `server-error:TOKEN_REJECTED`만 남겨, 어느 단계가 401인지
+  알 수 없었다. `HeyCyanServerGateUnlocker`가 `e.message`를 버린 것이 원인.
+- **실측(2026-12-18)**: `hwapi1.qcwxwire.com/glasses/`의 `getGlassesKey`는 토큰 없는 호출에도
+  `{"retCode":401,"message":"Not logged in yet or token has expired"}` — 게스트 경로가 없다. 반면
+  `hw.qlifesnap.com/future/`는 200 + `ticketSignature`(48시간). 앱은 `globalRegion = true` 기본값으로 `baseUrlFor(true)`를
+  써서 **모든** 요청을 alt로 보내고 있었다(1.0.5 라이브 검증은 주 호스트만 확인).
+- `HeyCyanServerAuthClient`: 세션을 `Session(creds, baseUrl)`로 보관 — **게스트는 `config.baseUrl`(주 호스트)로만**, 계정 세션만
+  `baseUrlFor(globalRegion)`(alt). `provision()`은 계정 토큰이 `TOKEN_REJECTED`면 `token` 헤더 없이 **1회** 게스트로 재시도.
+- 진단 로깅(`logger` 주입 → logcat `HeyCyanOfflineAuth`): URL·target·MAC(원본/정규화)·challenge 길이·`isGuest`·`keyId`·
+  `guestId` 유무·`requestToken`(길이+앞 6자)·전송 헤더·HTTP 코드·retCode/서버 메시지/`data` 필드 이름·티켓 issued/expires/서명 길이.
+  토큰 원문은 로그에 남기지 않음. 실패는 `server-error:<REASON> detail=<URL·코드·본문>` 줄로 그대로 남는다.
+- 테스트: `HeyCyanServerAuthGuestFallbackTest` 5건 신설(게스트의 호스트 선택, 계정 세션의 alt 유지, 폴백 2회 시도,
+  예외 메시지의 URL/코드/본문, 티켓 단계 엔드포인트 지목) + 기존 게스트 테스트 갱신 — jvmcheck 54건 통과.
+- versionCode 8 / versionName 1.0.7. 펌웨어가 티켓을 받아 게이트가 열리는지는 실기기에서 확인해야 한다.
+
 ## 구름 안경 1.0.5 (2026-12-18) — 게스트 서버 인증 (M08T_E158 사진·영상·Wi-Fi 잠금 해제)
 
 - 새 펌웨어(`deviceAuthRequired`) 계열은 사진·영상·Wi-Fi 시작 명령을 서버가 서명한 RSA 티켓(cmd 0x72) 없이는

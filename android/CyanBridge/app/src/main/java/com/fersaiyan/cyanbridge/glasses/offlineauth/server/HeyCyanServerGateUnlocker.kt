@@ -87,7 +87,12 @@ class HeyCyanServerGateUnlocker(
         return try {
             run(mac)
         } catch (e: HeyCyanServerAuthException) {
+            // The bare reason ("TOKEN_REJECTED") does not say whether getGlassesKey or
+            // sdk/ai/device/ticket refused us, nor with which HTTP code and body. The exception message
+            // carries all three, so it is logged verbatim on its own line (the step label stays short so
+            // existing readers of steps keep working).
             step("server-error:${e.reason}")
+            log("server-error:${e.reason} detail=${e.message?.replace('\n', ' ')?.take(400)}")
             ServerUnlockResult.SERVER_UNAVAILABLE
         } catch (t: Throwable) {
             step("transport-error:${t.message}")
@@ -122,9 +127,21 @@ class HeyCyanServerGateUnlocker(
         }
 
         val challenge = requestChallenge()
+        // State right before the signed request: the MAC exactly as the app holds it and as the cache /
+        // server sees it after normalize() (12 upper-case hex chars, no separators), plus which
+        // endpoint is asked. A MAC that does not normalize to 12 hex chars is a request the server
+        // cannot match to a glasses model, so the raw value is logged next to the normalized one.
+        step(
+            "ticket-request:${if (preferTicket) "ticket" else "online-auth"} " +
+                "mac=$mac normalizedMac=${HeyCyanTicketCache.normalize(mac)} challenge=${challenge.size}B",
+        )
         val fetched = if (preferTicket) api.fetchTicket(mac, challenge) else api.fetchOnlineAuth(mac, challenge)
         cache.put(fetched)
         step("fetched-ticket")
+        log(
+            "fetched-ticket: mac=${fetched.mac} issued=${fetched.issuedEpoch} " +
+                "expires=${fetched.expiresEpoch} signature=${fetched.signature.size}B",
+        )
         if (present(fetched)) return ServerUnlockResult.SUCCESS
         // Never keep a ticket the glasses refused: re-presenting it would only be refused again.
         step("fresh-ticket-rejected")
@@ -136,6 +153,10 @@ class HeyCyanServerGateUnlocker(
     private suspend fun present(ticket: ServerSignedTicket): Boolean {
         val frame = HeyCyanServerAuthFrames.serverSignatureFrame(
             ticket.issuedEpoch, ticket.expiresEpoch, ticket.signature,
+        )
+        log(
+            "present-ticket: issued=${ticket.issuedEpoch} expires=${ticket.expiresEpoch} " +
+                "signature=${ticket.signature.size}B",
         )
         val resp: AuthResponse = transport.send(frame)
         val accepted = HeyCyanServerAuthFrames.isAuthAccepted(resp.payload)
