@@ -180,7 +180,12 @@ object GrumWake {
                         app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_ON, false).apply()
                         break
                     }
-                    if (heard.code == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) {
+                    if (heard.code == SpeechRecognizer.ERROR_SERVER_DISCONNECTED) {
+                        // The phone's speech service dropped this recognizer: a new one is needed, and a calmer retry.
+                        runCatching { recognizer?.destroy() }
+                        recognizer = null
+                        delay(2_000)
+                    } else if (heard.code == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) {
                         runCatching { recognizer?.cancel() }
                         delay(1_500)
                     } else {

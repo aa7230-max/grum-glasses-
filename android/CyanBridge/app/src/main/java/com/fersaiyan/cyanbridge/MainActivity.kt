@@ -1049,7 +1049,10 @@ class MainActivity : AppCompatActivity() {
         val transportReady = hasBluetooth(this) &&
             com.fersaiyan.cyanbridge.ui.hasWifiP2pPermission(this)
         if (!transportReady) {
-            if (userAsked) ensureGlassesTransportPermissions("안경 사진·영상 가져오기") { startGrumMediaImport(true) }
+            if (userAsked) {
+                Toast.makeText(this, "가져오려면 '근처 Wi-Fi 기기' 권한이 필요해요. 앱 정보 > 권한에서 허용해 주세요", Toast.LENGTH_LONG).show()
+                ensureGlassesTransportPermissions("안경 사진·영상 가져오기") { startGrumMediaImport(true) }
+            }
             return
         }
         if (!BleOperateManager.getInstance().isConnected) {
