@@ -31,8 +31,11 @@ object GrumEyeScript {
     /** A follow-up in the same conversation: the last frame is still the subject, the earlier lines are in `history`. */
     fun followUp(asked: String): String {
         val said = asked.trim()
-        return "아까 본 화면을 이어서 보는 거야. 앞선 대화를 이어받아 $said"
+        return "아까 본 화면을 이어서 보는 거야. 앞선 대화를 이어받아 짧게 한두 문장으로 답해 줘. $said"
     }
+
+    /** Voice-only turn (no photo): short on purpose, so the first words come back fast. */
+    fun chat(asked: String): String = "말로만 하는 대화야. 짧게 한두 문장으로 답해 줘. ${asked.trim()}"
 
     /** 문제 풀이: read the text/formula/choices exactly, then formula → steps → answer. */
     const val PROBLEM_RULE: String =

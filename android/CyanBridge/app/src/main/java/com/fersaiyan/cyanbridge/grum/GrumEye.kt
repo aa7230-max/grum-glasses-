@@ -431,7 +431,9 @@ object GrumEye {
                 )
                 val t0 = System.currentTimeMillis()
                 val spokenByUser = pendingSpoken
+                var firstAt = 0L
                 val reply = askStreamingOrFallback(context, question, jpeg, history) { partial ->
+                    if (firstAt == 0L) { firstAt = System.currentTimeMillis(); Log.i(TAG, "first words after ${firstAt - t0}ms (photo=${jpeg?.size ?: 0}B)") }
                     _state.value = _state.value.copy(answer = partial)
                 }.trim()
                 if (reply.isEmpty()) throw IllegalStateException("서버가 답을 주지 않았어요")
@@ -500,7 +502,7 @@ object GrumEye {
                 problemMode = problemMode || GrumEyeScript.wantsSolve(text)
                 pendingQuestion = if (problemMode) GrumEyeScript.problem(text) else GrumEyeScript.question(text)
             } else {
-                pendingQuestion = if (jpeg == null) text else GrumEyeScript.followUp(text)
+                pendingQuestion = if (jpeg == null) GrumEyeScript.chat(text) else GrumEyeScript.followUp(text)
             }
             pendingSpoken = text
         }
