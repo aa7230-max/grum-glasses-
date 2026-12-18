@@ -120,8 +120,18 @@ object GrumWake {
         _state.value = _state.value.copy(listening = false)
     }
 
+    private var useOnDevice = true
+
     private fun ensureRecognizer(app: Context): SpeechRecognizer? {
         recognizer?.let { return it }
+        // On-device recognition (Android 13+) answers without a network round trip; if it cannot do Korean the usual one is used.
+        val onDevice = useOnDevice && android.os.Build.VERSION.SDK_INT >= 33 &&
+            runCatching { SpeechRecognizer.isOnDeviceRecognitionAvailable(app) }.getOrDefault(false)
+        if (onDevice) {
+            runCatching { SpeechRecognizer.createOnDeviceSpeechRecognizer(app) }
+                .onSuccess { recognizer = it; Log.i(TAG, "using on-device recognizer"); return it }
+                .onFailure { useOnDevice = false }
+        }
         return runCatching { SpeechRecognizer.createSpeechRecognizer(app) }
             .onFailure { Log.w(TAG, "recognizer create failed: ${it.javaClass.simpleName}") }
             .getOrNull()
@@ -179,7 +189,15 @@ object GrumWake {
                         app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_ON, false).apply()
                         break
                     }
-                    if (heard.code == SpeechRecognizer.ERROR_SERVER_DISCONNECTED) {
+                    if (heard.code == 12 || heard.code == 13) {
+                        // 12/13: the on-device engine has no Korean: go back to the usual recognizer.
+                        useOnDevice = false
+                        runCatching { recognizer?.destroy() }
+                        recognizer = null
+                        straightErrors = 0
+                        continue
+                    }
+                    else if (heard.code == SpeechRecognizer.ERROR_SERVER_DISCONNECTED) {
                         // The phone's speech service dropped this recognizer: a new one is needed, and a calmer retry.
                         runCatching { recognizer?.destroy() }
                         recognizer = null

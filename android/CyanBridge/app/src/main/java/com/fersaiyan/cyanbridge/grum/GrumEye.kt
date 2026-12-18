@@ -221,6 +221,10 @@ object GrumEye {
             Toast.makeText(app, msg, Toast.LENGTH_LONG).show()
             return
         }
+        // The voice engine takes the audio focus while she speaks and music apps stay paused afterwards: remember, and press play at the end.
+        val musicWasOn = runCatching {
+            (app.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager).isMusicActive
+        }.getOrDefault(false)
         conversationActive = true
         stopRequested = false
         _state.value = _state.value.copy(
@@ -248,6 +252,7 @@ object GrumEye {
             } finally {
                 conversationActive = false
                 destroyRecognizer()
+                if (musicWasOn) resumeMusic(app)
                 _state.value = _state.value.copy(
                     busy = false,
                     conversation = false,
@@ -255,6 +260,16 @@ object GrumEye {
                     stage = "",
                 )
             }
+        }
+    }
+
+    private fun resumeMusic(app: Context) {
+        runCatching {
+            val am = app.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+            if (am.isMusicActive) return
+            am.dispatchMediaKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_MEDIA_PLAY))
+            am.dispatchMediaKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_MEDIA_PLAY))
+            Log.i(TAG, "music resumed after the talk")
         }
     }
 
