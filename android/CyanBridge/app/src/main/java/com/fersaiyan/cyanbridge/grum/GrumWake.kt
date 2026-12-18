@@ -1,0 +1,294 @@
+package com.fersaiyan.cyanbridge.grum
+
+import android.Manifest
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.media.AudioManager
+import android.media.ToneGenerator
+import android.os.Bundle
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import android.util.Log
+import android.widget.Toast
+import com.fersaiyan.cyanbridge.ai.questions.AssistantSpeaker
+import com.fersaiyan.cyanbridge.shared.eye.GrumEyeScript
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resume
+
+/**
+ * "헤이 구름" — the owner calls and she answers (owner 2026-12-18: "헤이 구름 부르면 응답하게").
+ *
+ * The glasses' own wake word ("Hey Cyan") lives in firmware; this is the app's own call in the owner's words:
+ * while the toggle is **on** the phone microphone listens in short windows; "헤이 구름" / "구름아" → a beep and
+ * 구름이's "응, 구름아" → the eye's continuous talk starts (look → answer → listen for follow-ups).
+ *
+ * Guards: only runs while the toggle is on; stays quiet while the eye is already talking (one microphone user at a
+ * time); restarts after silence/errors with a small backoff; stops itself after repeated recognizer errors; needs
+ * RECORD_AUDIO (asked by the home, not here). Bluetooth audio is untouched — nothing is routed or opened.
+ */
+object GrumWake {
+    private const val TAG = "GrumWake"
+    private const val PREFS = "grum_wake"
+    private const val KEY_ON = "on"
+    private const val LISTEN_TIMEOUT_MS = 9_000L
+    private const val MAX_STRAIGHT_ERRORS = 5
+
+    data class WakeState(
+        val enabled: Boolean = false,
+        val listening: Boolean = false,
+        val lastHeard: String? = null,
+        val triggers: Int = 0,
+        val errorCode: Int = 0,
+        val message: String? = null,
+    )
+
+    private val _state = MutableStateFlow(WakeState())
+    val state: StateFlow<WakeState> = _state.asStateFlow()
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var loop: Job? = null
+    private var recognizer: SpeechRecognizer? = null
+    private var speaker: AssistantSpeaker? = null
+
+    private enum class Kind { TEXT, SILENCE, ERROR }
+    private data class Heard(val kind: Kind, val text: String = "", val code: Int = 0)
+
+    fun isEnabled(context: Context): Boolean =
+        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_ON, false)
+
+    /** Reads the saved toggle back when the screen opens. */
+    fun refresh(context: Context) {
+        val on = isEnabled(context)
+        _state.value = _state.value.copy(enabled = on)
+        if (on && loop?.isActive != true) startLoop(context.applicationContext)
+    }
+
+    fun setEnabled(context: Context, on: Boolean) {
+        val app = context.applicationContext
+        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_ON, on).apply()
+        _state.value = _state.value.copy(enabled = on, message = null, errorCode = 0, listening = false)
+        if (on) startLoop(app) else stopLoop()
+        Toast.makeText(app, if (on) "헤이 구름 — 부르면 대답해요" else "헤이 구름 꺼짐", Toast.LENGTH_SHORT).show()
+    }
+
+    /** Called when the Activity is going away for good. */
+    fun shutdown() {
+        stopLoop()
+    }
+
+    private fun startLoop(app: Context) {
+        if (loop?.isActive == true) return
+        if (app.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            _state.value = _state.value.copy(
+                enabled = false,
+                message = "헤이 구름을 쓰려면 마이크 권한이 필요해요.",
+                errorCode = -3,
+            )
+            app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_ON, false).apply()
+            return
+        }
+        if (!SpeechRecognizer.isRecognitionAvailable(app)) {
+            _state.value = _state.value.copy(
+                enabled = false,
+                message = "이 폰에는 음성 인식이 없어요.",
+                errorCode = -1,
+            )
+            app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_ON, false).apply()
+            return
+        }
+        loop = scope.launch { runLoop(app) }
+    }
+
+    private fun stopLoop() {
+        loop?.cancel()
+        loop = null
+        runCatching { recognizer?.cancel() }
+        runCatching { recognizer?.destroy() }
+        recognizer = null
+        _state.value = _state.value.copy(listening = false)
+    }
+
+    private fun ensureRecognizer(app: Context): SpeechRecognizer? {
+        recognizer?.let { return it }
+        return runCatching { SpeechRecognizer.createSpeechRecognizer(app) }
+            .onFailure { Log.w(TAG, "recognizer create failed: ${it.javaClass.simpleName}") }
+            .getOrNull()
+            ?.also { recognizer = it }
+    }
+
+    private fun intent(): Intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+        putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+        putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ko-KR")
+        putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+        putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+        putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 900L)
+        putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 700L)
+    }
+
+    private suspend fun runLoop(app: Context) {
+        var straightErrors = 0
+        while (scope.isActive && _state.value.enabled) {
+            // One microphone user at a time: while 구름이 is looking/talking, this listener waits.
+            if (GrumEye.isTalking()) {
+                _state.value = _state.value.copy(listening = false)
+                delay(700)
+                continue
+            }
+            _state.value = _state.value.copy(listening = true)
+            val heard = listenOnce(app)
+            _state.value = _state.value.copy(listening = false)
+            if (!_state.value.enabled) break
+            when (heard.kind) {
+                Kind.TEXT -> {
+                    straightErrors = 0
+                    val text = heard.text.trim()
+                    if (text.isNotEmpty()) _state.value = _state.value.copy(lastHeard = text)
+                    if (GrumEyeScript.isWakeWord(text)) {
+                        _state.value = _state.value.copy(triggers = _state.value.triggers + 1, message = null)
+                        Log.i(TAG, "wake word heard")
+                        answerTheCall(app)
+                        delay(600)
+                    } else {
+                        delay(150)
+                    }
+                }
+                Kind.SILENCE -> {
+                    straightErrors = 0
+                    delay(200)
+                }
+                Kind.ERROR -> {
+                    straightErrors += 1
+                    _state.value = _state.value.copy(errorCode = heard.code)
+                    Log.w(TAG, "wake listen error ${heard.code}")
+                    if (heard.code == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
+                        _state.value = _state.value.copy(
+                            enabled = false,
+                            message = "마이크 권한이 막혀 있어요.",
+                        )
+                        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_ON, false).apply()
+                        break
+                    }
+                    if (heard.code == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) {
+                        runCatching { recognizer?.cancel() }
+                        delay(1_500)
+                    } else {
+                        delay(if (straightErrors > 2) 1_200 else 500)
+                    }
+                    if (straightErrors >= MAX_STRAIGHT_ERRORS) {
+                        // Something in the phone keeps refusing: stop quietening the screen and tell why.
+                        _state.value = _state.value.copy(
+                            enabled = false,
+                            message = "음성 인식이 계속 막혀서 헤이 구름을 잠시 껐어요 (${heard.code}).",
+                        )
+                        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_ON, false).apply()
+                        break
+                    }
+                }
+            }
+        }
+        _state.value = _state.value.copy(listening = false)
+    }
+
+    /** Who answers, and what happens next: a beep, 구름이's "응, 구름아", then the eye's continuous talk. */
+    private fun answerTheCall(app: Context) {
+        runCatching {
+            val tone = ToneGenerator(AudioManager.STREAM_MUSIC, 80)
+            tone.startTone(ToneGenerator.TONE_PROP_BEEP, 160)
+            scope.launch {
+                delay(260)
+                runCatching { tone.release() }
+            }
+        }.onFailure { Log.w(TAG, "tone failed: ${it.javaClass.simpleName}") }
+        scope.launch {
+            delay(180)
+            val sp = speaker ?: AssistantSpeaker(app).also { speaker = it }
+            runCatching { sp.awaitStarted() }
+            runCatching { sp.speakVision(GrumEyeScript.WAKE_CUE) }
+                .onFailure { Log.w(TAG, "cue failed: ${it.javaClass.simpleName}") }
+            delay(1_400)
+            // She looks, answers, and keeps listening — the same continuous talk as the home button.
+            GrumEye.startConversation(app)
+        }
+    }
+
+    /** One microphone window; "헤이 구름" is caught from partial results too, so she answers the moment it is heard. */
+    private suspend fun listenOnce(app: Context): Heard = suspendCancellableCoroutine { cont ->
+        val rec = ensureRecognizer(app)
+        if (rec == null) {
+            if (cont.isActive) cont.resume(Heard(Kind.ERROR, code = -1))
+            return@suspendCancellableCoroutine
+        }
+        var done = false
+        val timeout = scope.launch {
+            delay(LISTEN_TIMEOUT_MS)
+            if (!done) {
+                done = true
+                runCatching { rec.cancel() }
+                if (cont.isActive) cont.resume(Heard(Kind.SILENCE))
+            }
+        }
+        fun finish(h: Heard) {
+            if (done) return
+            done = true
+            timeout.cancel()
+            if (cont.isActive) cont.resume(h)
+        }
+        fun check(texts: List<String>?) {
+            val first = texts?.firstOrNull()?.trim().orEmpty()
+            if (first.isEmpty()) return
+            if (GrumEyeScript.isWakeWord(first)) {
+                runCatching { rec.cancel() }
+                finish(Heard(Kind.TEXT, first))
+            }
+        }
+        runCatching {
+            rec.setRecognitionListener(object : RecognitionListener {
+                override fun onReadyForSpeech(params: Bundle?) {}
+                override fun onBeginningOfSpeech() {}
+                override fun onRmsChanged(rmsdB: Float) {}
+                override fun onBufferReceived(buffer: ByteArray?) {}
+                override fun onEndOfSpeech() {}
+                override fun onEvent(eventType: Int, params: Bundle?) {}
+
+                override fun onPartialResults(partialResults: Bundle?) {
+                    check(partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION))
+                }
+
+                override fun onResults(results: Bundle?) {
+                    val texts = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                    val first = texts?.firstOrNull().orEmpty()
+                    finish(Heard(Kind.TEXT, first))
+                }
+
+                override fun onError(error: Int) {
+                    when (error) {
+                        SpeechRecognizer.ERROR_NO_MATCH,
+                        SpeechRecognizer.ERROR_SPEECH_TIMEOUT,
+                        -> finish(Heard(Kind.SILENCE))
+                        else -> finish(Heard(Kind.ERROR, code = error))
+                    }
+                }
+            })
+            rec.startListening(intent())
+        }.onFailure {
+            Log.w(TAG, "listen failed: ${it.javaClass.simpleName}")
+            finish(Heard(Kind.ERROR, code = -2))
+        }
+        cont.invokeOnCancellation {
+            timeout.cancel()
+            runCatching { rec.cancel() }
+        }
+    }
+}

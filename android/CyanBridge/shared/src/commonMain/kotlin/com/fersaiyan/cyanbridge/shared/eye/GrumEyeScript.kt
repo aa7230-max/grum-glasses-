@@ -4,19 +4,49 @@ package com.fersaiyan.cyanbridge.shared.eye
  * 구름이 눈: the words the app sends with a look, and the note that look leaves in 구름이's memory.
  *
  * Pure text only (no Android types), so the phone, the server contract and the tests read the same lines.
- * The server side is clover's `POST /v1/glasses/live/grum-turn` (one camera frame + what the owner said →
- * 구름이's short answer and her own voice) and `POST /v1/glasses/live/tool` with `add_note` for the memory.
+ * The server side is clover's `POST /v1/glasses/live/grum-turn` (one camera frame + what the owner said +
+ * the recent lines of this conversation → 구름이's short answer and her own voice), its streaming twin
+ * `/glasses/live/grum-turn/stream`, and `POST /v1/glasses/live/tool` with `add_note` for the memory.
+ *
+ * 1.0.8 (owner 2026-12-18): "계속 보면서 대화해야 하고 문제도 풀고 분석하고, 답변은 빨라야 하고" +
+ * "헤이 구름이라고 부르면 응답하게" — so this file also owns the vision/problem/quiz wording, the words that
+ * ask for a fresh frame or end the talk, and the "헤이 구름" wake-word match.
  */
 object GrumEyeScript {
+    /** How exact a look must be: read what is written, name what is there, never guess. */
+    const val VISION_RULE: String =
+        "사진 속 글씨·숫자·물체·상황을 구체적이고 정확하게 보고, 읽을 수 있는 글씨는 그대로 읽어 주고, " +
+            "확실하지 않으면 추측하지 말고 짧게 답해 줘."
+
     /** What is asked when the owner taps the eye button without saying anything. */
     const val DEFAULT_QUESTION: String =
-        "안경으로 방금 본 장면이야. 지금 눈앞에 뭐가 보이는지 두 문장 안으로 알려줘. " +
-            "읽을 글(안내판·메뉴·회로 표시)이 있으면 그대로 읽어 줘."
+        "안경으로 지금 본 장면이야. $VISION_RULE 무엇이 보이는지 두 문장 안으로 알려 줘."
 
     /** The owner's own words win; the look is always described so 구름이 knows the photo is the question. */
     fun question(asked: String?): String {
         val said = asked?.trim().orEmpty()
-        return if (said.isEmpty()) DEFAULT_QUESTION else "안경으로 지금 본 장면이야. $said"
+        return if (said.isEmpty()) DEFAULT_QUESTION else "안경으로 지금 본 장면이야. $VISION_RULE $said"
+    }
+
+    /** A follow-up in the same conversation: the last frame is still the subject, the earlier lines are in `history`. */
+    fun followUp(asked: String): String {
+        val said = asked.trim()
+        return "아까 본 화면을 이어서 보는 거야. 앞선 대화를 이어받아 $said"
+    }
+
+    /** 문제 풀이: read the text/formula/choices exactly, then formula → steps → answer. */
+    const val PROBLEM_RULE: String =
+        "이건 문제 풀이라서 정확하게 풀어 줘. 사진 속 글씨·숫자·수식·보기(①②③④)를 먼저 정확히 읽고, " +
+            "핵심 공식 → 풀이 과정 → 최종 정답 순서로 짧고 분명하게 말해 줘. 글자가 흐려서 확실히 못 읽으면 " +
+            "추측하지 말고 '조금 더 가까이'라고 말해 줘."
+
+    const val PROBLEM_QUESTION: String =
+        "안경으로 지금 본 문제 사진이야. $PROBLEM_RULE"
+
+    /** The owner's words come first about what to solve; the problem rules are always attached. */
+    fun problem(asked: String?): String {
+        val said = asked?.trim().orEmpty()
+        return if (said.isEmpty()) PROBLEM_QUESTION else "안경으로 지금 본 문제 사진이야. $PROBLEM_RULE $said"
     }
 
     /** What is asked when the look should become a memory instead of an answer. */
@@ -39,6 +69,80 @@ object GrumEyeScript {
     /** Folder such notes are kept in, so the owner finds them together. */
     const val MEMORY_FOLDER: String = "구름이 눈"
 
+    /** Folder for problems got wrong, kept where 구름이's notes are searched. */
+    const val WRONG_FOLDER: String = "단답카드 오답"
+
+    /** Folder for quick vocal / melody ideas said or typed on the go. */
+    const val MEMO_FOLDER: String = "보컬·악상 메모"
+
+    // ---- continuous conversation: look again, end the talk -------------------------------------------------
+
+    /** "다시 봐줘 / 지금 이건 뭐야": the owner wants the camera to look anew before she answers. */
+    private val RELOOK = Regex(
+        "(다시\\s*(봐|보여|보|찍)|새로\\s*(봐|보|찍)|지금\\s*이건|이제\\s*뭐|바뀐|바뀌었|다른\\s*(거|것)|" +
+            "앞에\\s*뭐|지금\\s*뭐\\s*보|다른\\s*곳|저쪽\\s*봐|여기\\s*봐)",
+    )
+
+    fun wantsLookAgain(said: String?): Boolean {
+        val t = said?.trim().orEmpty()
+        return t.isNotEmpty() && RELOOK.containsMatchIn(t)
+    }
+
+    /** A frame older than this (ms) is replaced by a fresh one before a follow-up is answered. */
+    const val FRAME_MAX_AGE_MS: Long = 15_000L
+
+    /** Whether a follow-up should re-shoot: the owner asked to look again, or the last frame is getting old. */
+    fun shouldRecapture(said: String?, frameAgeMs: Long): Boolean =
+        wantsLookAgain(said) || frameAgeMs >= FRAME_MAX_AGE_MS
+
+    /** "그만 / 종료 / 그만해": the owner ends the continuous talk. */
+    private val END_TALK = Regex(
+        "^(그만|그만해|그만둬|종료|종료해|끝|끝내|꺼|꺼줘|멈춰|스톱|stop|잘\\s*들었어|이제\\s*됐어|됐어|나중에|나중에\\s*봐|눈\\s*감아)$",
+    )
+
+    fun endsTalk(said: String?): Boolean {
+        val t = normalize(said)
+        return t.isNotEmpty() && END_TALK.matches(t)
+    }
+
+    /** After the talk ends or the user stays silent for a while. */
+    const val SILENCE_MS: Long = 18_000L
+
+    // ---- "헤이 구름" wake word ---------------------------------------------------------------------------------
+
+    private val WAKE_KEYS = listOf("헤이구름", "헤이그룸", "헤이쿠름", "하이구름", "구름아", "구름야", "안녕구름", "hey구름")
+
+    /** True when what was heard carries the owner's call ("헤이 구름", "구름아"). */
+    fun isWakeWord(heard: String?): Boolean {
+        val t = normalize(heard)
+        if (t.isEmpty()) return false
+        return WAKE_KEYS.any { t.contains(it) }
+    }
+
+    /** What 구름이 answers the moment she is called. */
+    const val WAKE_CUE: String = "응, 구름아. 뭐 보고 싶어?"
+
+    // ---- single answer cards (단답카드) voice guide ---------------------------------------------------------
+
+    /** Read out before a short-answer question in the voice quiz. */
+    fun quizRead(question: String): String = "문제. ${question.trim()}"
+
+    /** Whether a spoken answer is close enough to the card's answer text. */
+    fun quizAnswerMatches(spoken: String?, answer: String): Boolean {
+        val s = normalize(spoken)
+        if (s.isEmpty()) return false
+        val keys = answer.lowercase().split(TOKEN_SPLIT).map { normalize(it) }.filter { it.length >= 2 }.distinct()
+        if (keys.isEmpty()) return false
+        val hits = keys.count { s.contains(it) }
+        return hits >= maxOf(1, (keys.size + 1) / 2)
+    }
+
+    /** Spoken verdict after a quiz answer. */
+    fun quizVerdict(correct: Boolean, answer: String): String =
+        if (correct) "맞았어요." else "아니에요. 정답은 ${forSpeech(answer, 80)}"
+
+    // ---- speech and notes ----------------------------------------------------------------------------------
+
     /** The short line read out loud through the glasses: whole sentences where possible. */
     fun forSpeech(reply: String, maxChars: Int = 240): String {
         val clean = reply.replace(WHITESPACE, " ").trim()
@@ -54,6 +158,17 @@ object GrumEyeScript {
         return if (line.isEmpty()) "방금 본 것, 기억해 뒀어요." else "방금 본 것, 기억해 뒀어요. $line"
     }
 
+    /** Title of a quick vocal / melody memo. */
+    fun memoTitle(kind: String, stamp: String): String {
+        val k = kind.trim().ifEmpty { "메모" }
+        return "$k · ${stamp.trim().ifEmpty { "방금" }}"
+    }
+
+    /** Compares words without case, spacing or punctuation. */
+    fun normalize(text: String?): String =
+        text.orEmpty().lowercase().replace(WHITESPACE, "").replace(Regex("[,.!?~\\-·'\"“”’…]"), "")
+
     private val WHITESPACE = Regex("\\s+")
+    private val TOKEN_SPLIT = Regex("[/,:·\\s()]+|\\. ")
     private val SENTENCE_ENDS = charArrayOf('.', '!', '?', '。', '！', '？', '…')
 }

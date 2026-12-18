@@ -851,6 +851,13 @@ class MainActivity : AppCompatActivity() {
     /** 구름이 눈: the last look, the last thing kept and 조용한 동행, as [com.fersaiyan.cyanbridge.grum.GrumEye] has it. */
     private var grumEyeState by mutableStateOf(com.fersaiyan.cyanbridge.grum.GrumEye.EyeState())
 
+    /** 헤이 구름 호출어, 음향 조절, 녹음메모, 실시간 채팅, 단답카드 퀴즈 — the other tabs' states. */
+    private var grumWakeState by mutableStateOf(com.fersaiyan.cyanbridge.grum.GrumWake.WakeState())
+    private var grumAudioState by mutableStateOf(com.fersaiyan.cyanbridge.grum.GrumAudio.AudioState())
+    private var grumMemos by mutableStateOf<List<com.fersaiyan.cyanbridge.grum.GrumMemo.Memo>>(emptyList())
+    private var grumChat by mutableStateOf(com.fersaiyan.cyanbridge.grum.GrumChat.ChatState())
+    private var grumQuiz by mutableStateOf(com.fersaiyan.cyanbridge.grum.GrumQuiz.QuizState())
+
     /**
      * Follows the link the way the rest of the app does: [GlassesLinkState] (event driven, every family) plus a poll
      * of the HeyCyan SDK's own flag, so the home never says "연결됨" on a stale label and never keeps "연결하는 중"
@@ -863,6 +870,20 @@ class MainActivity : AppCompatActivity() {
         grumLinkScope.launch {
             com.fersaiyan.cyanbridge.grum.GrumEye.state.collect { state -> grumEyeState = state }
         }
+        com.fersaiyan.cyanbridge.grum.GrumAudio.init(this)
+        grumAudioState = com.fersaiyan.cyanbridge.grum.GrumAudio.state.value
+        com.fersaiyan.cyanbridge.grum.GrumMemo.load(this)
+        grumMemos = com.fersaiyan.cyanbridge.grum.GrumMemo.items.value
+        com.fersaiyan.cyanbridge.grum.GrumChat.load(this)
+        grumChat = com.fersaiyan.cyanbridge.grum.GrumChat.state.value
+        grumQuiz = com.fersaiyan.cyanbridge.grum.GrumQuiz.state.value
+        com.fersaiyan.cyanbridge.grum.GrumWake.refresh(this)
+        grumWakeState = com.fersaiyan.cyanbridge.grum.GrumWake.state.value
+        grumLinkScope.launch { com.fersaiyan.cyanbridge.grum.GrumAudio.state.collect { grumAudioState = it } }
+        grumLinkScope.launch { com.fersaiyan.cyanbridge.grum.GrumWake.state.collect { grumWakeState = it } }
+        grumLinkScope.launch { com.fersaiyan.cyanbridge.grum.GrumMemo.items.collect { grumMemos = it } }
+        grumLinkScope.launch { com.fersaiyan.cyanbridge.grum.GrumChat.state.collect { grumChat = it } }
+        grumLinkScope.launch { com.fersaiyan.cyanbridge.grum.GrumQuiz.state.collect { grumQuiz = it } }
         grumLinkScope.launch {
             com.fersaiyan.cyanbridge.glasses.GlassesLinkState.connected.collect { connected ->
                 if (connected) {
@@ -977,26 +998,114 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /** The seven tabs' actions: 구름이 눈, 헤이 구름, 음향, 녹음메모, 채팅, 단답카드, 우리 앱. */
+    private fun grumActions(): com.fersaiyan.cyanbridge.shared.ui.grum.GrumActions =
+        com.fersaiyan.cyanbridge.shared.ui.grum.GrumActions(
+            onAction = ::handleGrumHomeAction,
+            onLook = { com.fersaiyan.cyanbridge.grum.GrumEye.look(this) },
+            onSolve = { com.fersaiyan.cyanbridge.grum.GrumEye.solve(this) },
+            onRemember = { com.fersaiyan.cyanbridge.grum.GrumEye.remember(this) },
+            onTalk = { ensureGrumMicThen { com.fersaiyan.cyanbridge.grum.GrumEye.startConversation(this) } },
+            onStopTalk = { com.fersaiyan.cyanbridge.grum.GrumEye.stopConversation(this) },
+            onSaveWrong = {
+                val st = grumEyeState
+                com.fersaiyan.cyanbridge.grum.GrumEye.saveWrongNote(this, st.answer ?: "", st.heard.takeIf { it.isNotBlank() })
+            },
+            onQuiet = { on -> com.fersaiyan.cyanbridge.grum.GrumEye.setQuiet(this, on) },
+            onWake = { on -> ensureGrumMicThen { com.fersaiyan.cyanbridge.grum.GrumWake.setEnabled(this, on) } },
+            onAiChoice = ::chooseGrumAi,
+            onOpenApp = ::openGrumApp,
+            onOpenEngine = { showEngineDashboard = true },
+            onOpenServer = { startActivity(com.fersaiyan.cyanbridge.ui.nav.AppRoute.GRUM_SERVER.intent(this)) },
+            onOpenGallery = { startActivity(com.fersaiyan.cyanbridge.ui.nav.AppRoute.SYNCED_MEDIA.intent(this)) },
+            onMusic = { control -> com.fersaiyan.cyanbridge.grum.GrumMusic.handle(this, control) },
+            onAudioVolume = { v -> com.fersaiyan.cyanbridge.grum.GrumAudio.setVolume(this, v) },
+            onAudioPreset = { name -> com.fersaiyan.cyanbridge.grum.GrumAudio.applyPreset(this, name) },
+            onAudioBand = { i, v -> com.fersaiyan.cyanbridge.grum.GrumAudio.setBand(this, i, v) },
+            onAudioSpace = { v -> com.fersaiyan.cyanbridge.grum.GrumAudio.setSpace(this, v) },
+            onAudioBass = { v -> com.fersaiyan.cyanbridge.grum.GrumAudio.setBass(this, v) },
+            onMemoAdd = { kind, text -> com.fersaiyan.cyanbridge.grum.GrumMemo.add(this, kind, text) },
+            onChatSend = { text -> com.fersaiyan.cyanbridge.grum.GrumChat.send(this, text) },
+            onChatClear = { com.fersaiyan.cyanbridge.grum.GrumChat.clear(this) },
+            onChatErrorDismiss = { com.fersaiyan.cyanbridge.grum.GrumChat.dismissError() },
+            onQuizStart = { subj -> com.fersaiyan.cyanbridge.grum.GrumQuiz.start(this, subject = subj) },
+            onQuizReveal = { com.fersaiyan.cyanbridge.grum.GrumQuiz.reveal(this) },
+            onQuizNext = { com.fersaiyan.cyanbridge.grum.GrumQuiz.next(this) },
+            onQuizStop = { com.fersaiyan.cyanbridge.grum.GrumQuiz.stop(this) },
+            onScanList = ::openGrumDeviceList,
+        )
+
+    /** Asks for the microphone once, then runs [action] — needed by "헤이 구름" and the continuous talk. */
+    private fun ensureGrumMicThen(action: () -> Unit) {
+        if (androidx.core.content.ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            action()
+            return
+        }
+        com.hjq.permissions.XXPermissions.with(this)
+            .permission(com.hjq.permissions.Permission.RECORD_AUDIO)
+            .request(object : OnPermissionCallback {
+                override fun onGranted(permissions: MutableList<String>, all: Boolean) {
+                    if (all) action() else Toast.makeText(this@MainActivity, "헤이 구름을 쓰려면 마이크 권한이 필요해요", Toast.LENGTH_LONG).show()
+                }
+
+                override fun onDenied(permissions: MutableList<String>, never: Boolean) {
+                    Toast.makeText(this@MainActivity, "헤이 구름을 쓰려면 마이크 권한이 필요해요", Toast.LENGTH_LONG).show()
+                }
+            })
+    }
+
     /** The glasses screen under the back stack: the 구름 안경 home, or the engine's dashboard. */
     @Composable
     private fun GlassesRoot(appearance: AppearanceSettings) {
         if (!showEngineDashboard) {
             com.fersaiyan.cyanbridge.shared.ui.grum.GrumGlassesHome(
                 state = dashboardState,
-                onAction = ::handleGrumHomeAction,
                 grumLiveReady = com.fersaiyan.cyanbridge.ai.live.GrumLive.active(this),
                 apps = com.fersaiyan.cyanbridge.shared.ui.grum.defaultGrumApps(),
-                onOpenApp = ::openGrumApp,
-                onOpenEngine = { showEngineDashboard = true },
-                aiChoice = grumAiChoice,
-                onAiChoice = ::chooseGrumAi,
                 link = grumLinkUi(),
-                onScanList = ::openGrumDeviceList,
+                aiChoice = grumAiChoice,
                 eye = grumEyeState.toUi(),
-                onLook = { com.fersaiyan.cyanbridge.grum.GrumEye.look(this) },
-                onRemember = { com.fersaiyan.cyanbridge.grum.GrumEye.remember(this) },
-                onQuiet = { on -> com.fersaiyan.cyanbridge.grum.GrumEye.setQuiet(this, on) },
-                onMusic = { control -> com.fersaiyan.cyanbridge.grum.GrumMusic.handle(this, control) },
+                wake = com.fersaiyan.cyanbridge.shared.ui.grum.GrumWakeUi(
+                    enabled = grumWakeState.enabled,
+                    listening = grumWakeState.listening,
+                    lastHeard = grumWakeState.lastHeard,
+                    triggers = grumWakeState.triggers,
+                    message = grumWakeState.message,
+                ),
+                audio = com.fersaiyan.cyanbridge.shared.ui.grum.GrumAudioUi(
+                    volume = grumAudioState.volume,
+                    maxVolume = grumAudioState.maxVolume,
+                    preset = grumAudioState.preset,
+                    bands = grumAudioState.bands,
+                    space = grumAudioState.space,
+                    bass = grumAudioState.bass,
+                    eqAvailable = grumAudioState.eqAvailable,
+                    spaceAvailable = grumAudioState.spaceAvailable,
+                    bassAvailable = grumAudioState.bassAvailable,
+                    bandLabels = com.fersaiyan.cyanbridge.grum.GrumAudio.BAND_LABELS,
+                    error = grumAudioState.error,
+                ),
+                memos = grumMemos.map { com.fersaiyan.cyanbridge.shared.ui.grum.GrumMemoUi(it.at, it.title, it.body) },
+                chat = com.fersaiyan.cyanbridge.shared.ui.grum.GrumChatUi(
+                    messages = grumChat.messages.map { com.fersaiyan.cyanbridge.shared.ui.grum.GrumChatMsgUi(it.at, it.fromUser, it.text, it.tag) },
+                    sending = grumChat.sending,
+                    error = grumChat.error,
+                ),
+                quiz = com.fersaiyan.cyanbridge.shared.ui.grum.GrumQuizUi(
+                    active = grumQuiz.active,
+                    index = grumQuiz.index,
+                    total = grumQuiz.total,
+                    subject = grumQuiz.subject,
+                    question = grumQuiz.question,
+                    answer = grumQuiz.answer,
+                    memo = grumQuiz.memo,
+                    revealed = grumQuiz.revealed,
+                    stage = grumQuiz.stage,
+                    done = grumQuiz.done,
+                ),
+                actions = grumActions(),
             )
             GlassesRootDialogs()
             return
@@ -1013,6 +1122,7 @@ class MainActivity : AppCompatActivity() {
                 startDataDownload(flow)
             },
             appearanceSettings = appearance,
+            hiddenDestinations = setOf(com.fersaiyan.cyanbridge.shared.navigation.AppDestination.PLUGINS),
             onOpenDestination = ::navigateToDestination,
             onSpeakText = { text -> questions.speaker.speak(text) }, // Accessible "Repeat answer" (speakVision would re-record it)
             liveVideoSlot = {
@@ -1118,15 +1228,12 @@ class MainActivity : AppCompatActivity() {
         maybeStartMetaImageQuestion(intent)
         maybeHandleDebugGlassesEvent(intent)
 
-        // Posted: this runs while the glasses screen is being shown, so open the guide after that.
-        window.decorView.post { BatteryOptimizationGuideDestination.launchIfNeeded(this) }
+        // 구름 안경: CyanBridge's battery-optimisation onboarding guide is not launched (no onboarding in this app).
     }
 
     /** Was onStart: the glasses screen became visible (app in front, no screen over it). */
     private fun onGlassesStart() {
-        // The glasses screen's dialogs (Live tip, weak-phone and free cloud offers) wait for the "What brought you" question.
-        ProductAnalyticsLifecycle.onGlassesScreenStarted(this) { liveVoiceTip.maybeShow() }
-        liveVoiceTip.maybeShow()
+        // 구름 안경: no CyanBridge "What brought you here" survey or tip dialogs on the home.
         if (!EventBus.getDefault().isRegistered(this)) {
             EventBus.getDefault().register(this)
         }
@@ -1181,6 +1288,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        runCatching { com.fersaiyan.cyanbridge.grum.GrumAudio.release() }
+        runCatching { com.fersaiyan.cyanbridge.grum.GrumWake.shutdown() }
         grumLinkScope.cancel()
         if (!glassesHostCreated) {
             super.onDestroy()
@@ -1378,11 +1487,13 @@ class MainActivity : AppCompatActivity() {
      * old launcher Activity did), a route, or the glasses screen.
      */
     private fun openStartScreen(startIntent: Intent) {
-        if (startIntent.component?.className == LAUNCHER_ALIAS && WelcomeDestination.isNeeded(this)) {
-            navigator.startWithoutRoot(AppRoute.WELCOME.intent(this))
-        } else {
-            navigator.open(startIntent)
+        // 구름 안경: no CyanBridge onboarding — a fresh install lands straight on the 구름 안경 home.
+        runCatching {
+            getSharedPreferences("cyanbridge_prefs", Context.MODE_PRIVATE).edit()
+                .putBoolean("onboarding_completed", true)
+                .apply()
         }
+        navigator.open(startIntent)
     }
 
     private fun handleOwnIntent(intent: Intent) {

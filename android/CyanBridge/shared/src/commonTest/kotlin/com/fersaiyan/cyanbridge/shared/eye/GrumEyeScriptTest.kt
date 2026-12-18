@@ -51,4 +51,62 @@ class GrumEyeScriptTest {
         assertTrue(cue.contains("수원역"), cue)
         assertEquals("방금 본 것, 기억해 뒀어요.", GrumEyeScript.savedCue(""))
     }
+
+    @Test
+    fun theVisionRuleAsksForExactReadingAndNeverGuessing() {
+        assertTrue(GrumEyeScript.DEFAULT_QUESTION.contains("글씨"), GrumEyeScript.DEFAULT_QUESTION)
+        assertTrue(GrumEyeScript.DEFAULT_QUESTION.contains("정확"), GrumEyeScript.DEFAULT_QUESTION)
+        assertTrue(GrumEyeScript.question("이거 뭐야?").contains("정확"), GrumEyeScript.question("이거 뭐야?"))
+    }
+
+    @Test
+    fun theProblemModeAsksForFormulaStepsAndAnswer() {
+        val p = GrumEyeScript.problem(null)
+        assertTrue(p.contains("공식") && p.contains("풀이") && p.contains("정답"), p)
+        assertTrue(p.contains("①②③④"), p)
+        val asked = GrumEyeScript.problem(" 3번 풀어줘 ")
+        assertTrue(asked.endsWith("3번 풀어줘"), asked)
+    }
+
+    @Test
+    fun lookingAgainIsHeardFromTheOwnersWords() {
+        assertTrue(GrumEyeScript.wantsLookAgain("다시 봐줘"))
+        assertTrue(GrumEyeScript.wantsLookAgain("지금 이건 뭐야"))
+        assertTrue(GrumEyeScript.wantsLookAgain("새로 찍어서 봐"))
+        assertTrue(!GrumEyeScript.wantsLookAgain("이거 뭐야"))
+        assertTrue(GrumEyeScript.shouldRecapture("이거 뭐야", GrumEyeScript.FRAME_MAX_AGE_MS))
+        assertTrue(!GrumEyeScript.shouldRecapture("이거 뭐야", 1_000L))
+    }
+
+    @Test
+    fun theTalkEndsOnTheOwnersWords() {
+        assertTrue(GrumEyeScript.endsTalk("그만"))
+        assertTrue(GrumEyeScript.endsTalk("그만해."))
+        assertTrue(GrumEyeScript.endsTalk("종료"))
+        assertTrue(!GrumEyeScript.endsTalk("시험 끝났어?"))
+        assertTrue(!GrumEyeScript.endsTalk("이거 뭐야"))
+    }
+
+    @Test
+    fun theWakeWordFindsHeyGrumAndGrumA() {
+        assertTrue(GrumEyeScript.isWakeWord("헤이 구름"))
+        assertTrue(GrumEyeScript.isWakeWord("헤이 구름, 이거 봐"))
+        assertTrue(GrumEyeScript.isWakeWord("구름아"))
+        assertTrue(GrumEyeScript.isWakeWord("구름야 뭐 보고 있어"))
+        assertTrue(!GrumEyeScript.isWakeWord("구름이 예뻐"))
+        assertTrue(!GrumEyeScript.isWakeWord(""))
+    }
+
+    @Test
+    fun quizAnswersAreComparedByTheirWords() {
+        assertTrue(GrumEyeScript.quizAnswerMatches("VCB 진공 차단기", "VCB : 진공 차단기 / ACB : 기중 차단기"))
+        assertTrue(!GrumEyeScript.quizAnswerMatches("몰라 모르겠어", "단로기 / 무부하 상태에서 회로를 개폐"))
+        assertTrue(GrumEyeScript.quizAnswerMatches("무부하 상태에서 회로를 개폐하고 점검 수리 시 회로를 분리해요", "무부하 상태에서 회로를 개폐 / 점검·수리 시 회로를 확실하게 분리"))
+    }
+
+    @Test
+    fun aMemoTitleIsNamedByKindAndTime() {
+        assertEquals("악상 · 12월 18일 14:02", GrumEyeScript.memoTitle("악상", "12월 18일 14:02"))
+        assertEquals("메모 · 방금", GrumEyeScript.memoTitle("", ""))
+    }
 }
