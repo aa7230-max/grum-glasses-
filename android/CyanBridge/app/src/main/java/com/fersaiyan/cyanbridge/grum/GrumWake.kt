@@ -151,7 +151,7 @@ object GrumWake {
         var straightErrors = 0
         while (scope.isActive && _state.value.enabled) {
             // One microphone user at a time: while 구름이 is looking/talking, this listener waits.
-            if (GrumEye.isTalking()) {
+            if (GrumEye.isTalking() || com.fersaiyan.cyanbridge.ai.live.GeminiLiveForegroundService.sessionRunning) {
                 _state.value = _state.value.copy(listening = false)
                 delay(700)
                 continue
@@ -237,11 +237,30 @@ object GrumWake {
         }.onFailure { Log.w(TAG, "tone failed: ${it.javaClass.simpleName}") }
         scope.launch {
             if (GrumEye.isTalking()) return@launch
+            // Fast road first: Gemini Live as 구름이 (voice both ways, the server keeps memory and tools).
+            if (startLiveCall(app)) return@launch
             // No spoken cue: the beep says "I hear you", and the microphone opens at once so nothing is missed or delayed.
             delay(60)
             // Voice only: she listens and talks; the camera opens when asked ("이거 보여?") or by the button.
             GrumEye.startConversation(app, look = false)
         }
+    }
+
+    /** Opens Gemini Live as 구름이 when the 구름 server is the active AI; false = use the photo talk instead. */
+    private fun startLiveCall(app: Context): Boolean {
+        if (!com.fersaiyan.cyanbridge.ai.live.GrumLive.active(app) || !GrumAiMode.liveUsesGrum(app)) return false
+        if (com.fersaiyan.cyanbridge.ai.live.GeminiLiveForegroundService.sessionRunning) return true
+        return runCatching {
+            val settings = com.fersaiyan.cyanbridge.ai.vision.ImageQuestionPreferences.get(app)
+            com.fersaiyan.cyanbridge.ai.live.GeminiLivePermissionGateActivity.launch(
+                context = app,
+                language = settings.appLanguageTag.ifBlank { "ko" },
+                imagePrompt = com.fersaiyan.cyanbridge.ai.vision.ImageQuestionPromptResolver.baseQuestion(settings, null),
+                useRelay = false,
+            )
+            Log.i(TAG, "wake -> Gemini Live as 구름이")
+            true
+        }.getOrElse { Log.w(TAG, "live start failed: ${it.javaClass.simpleName}"); false }
     }
 
     /** One microphone window; "헤이 구름" is caught from partial results too, so she answers the moment it is heard. */
