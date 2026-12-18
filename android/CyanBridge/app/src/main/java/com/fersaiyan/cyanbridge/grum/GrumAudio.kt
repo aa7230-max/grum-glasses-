@@ -67,6 +67,8 @@ object GrumAudio {
         val bandCount: Int = 5,
         val bandLevelRange: Pair<Int, Int> = -1500 to 1500,
         val error: String? = null,
+        /** What was switched on, in the owner's words. */
+        val status: String = "",
     )
 
     private val _state = MutableStateFlow(AudioState())
@@ -96,6 +98,9 @@ object GrumAudio {
         )
         ensureEffects(am)
         applyAll()
+        _state.value = _state.value.copy(
+            status = if (dynamics != null) "소리 처리 켜짐 (±15dB). 바꾼 뒤 '소리 들어보기'로 바로 들어 보세요." else "이 폰은 소리 전체에는 처리를 못 걸어요. '소리 들어보기'에서만 들려요. 볼륨은 그대로 써요.",
+        )
     }
 
     private fun loadSaved(context: Context) {
@@ -195,7 +200,9 @@ object GrumAudio {
     /** Band upper edges (Hz) of the five sliders: each centre sits between its edges. */
     private val EDGE_HZ = floatArrayOf(120f, 450f, 1800f, 7000f, 20000f)
 
-    private fun buildDynamics(session: Int): DynamicsProcessing {
+    private fun buildDynamics(session: Int): DynamicsProcessing = buildDynamicsFor(session)
+
+    private fun buildDynamicsFor(session: Int): DynamicsProcessing {
         val config = DynamicsProcessing.Config.Builder(
             DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION, 2,
             false, 0, false, 0, true, EDGE_HZ.size, true,
@@ -207,26 +214,84 @@ object GrumAudio {
 
     private fun sliderDb(v: Int): Float = (v - 50) / 50f * EQ_RANGE_DB
 
+    /** Writes the five bands, pre-gain, limiter and loudness lift into one DynamicsProcessing (the mix's or a preview's). */
+    private fun applyDynamics(dp: DynamicsProcessing, le: LoudnessEnhancer?, s: AudioState) {
+        // 저음 탄탄 also lifts the lowest two bands, so the bass slider is felt even on a small driver.
+        val extra = floatArrayOf(s.bass / 100f * 9f, s.bass / 100f * 4f, 0f, 0f, 0f)
+        var peak = 0f
+        for (i in 0 until EDGE_HZ.size) {
+            val gain = (sliderDb(s.bands.getOrElse(i) { 50 }) + extra[i]).coerceIn(-EQ_RANGE_DB - 9f, EQ_RANGE_DB + 9f)
+            peak = maxOf(peak, gain)
+            dp.setPostEqBandAllChannelsTo(i, DynamicsProcessing.EqBand(true, EDGE_HZ[i], gain))
+        }
+        // Pre-gain eats the headroom a boost needs, the limiter (-1 dB) catches what is left.
+        dp.setInputGainAllChannelsTo(-(peak * 0.5f).coerceAtLeast(0f))
+        dp.setLimiterAllChannelsTo(DynamicsProcessing.Limiter(true, true, 0, 1f, 60f, 10f, -1f, 0f))
+        dp.enabled = true
+        // Make the lost level back up so a boosted preset is louder, not just different.
+        le?.let { l -> l.setTargetGain((peak * 0.5f * 100f).toInt().coerceIn(0, 1500)); l.enabled = peak > 0f }
+    }
+
+    /**
+     * 들어보기: a short low–mid–high tone played on the app's own audio session with the current settings,
+     * so a change is heard at once (effects on the shared output mix are not honoured by every phone).
+     */
+    fun preview() {
+        val s = _state.value
+        previewJob?.interrupt()
+        previewJob = Thread {
+            var track: android.media.AudioTrack? = null
+            var dp: DynamicsProcessing? = null
+            var le: LoudnessEnhancer? = null
+            try {
+                val rate = 44100
+                val seg = rate / 2
+                val pcm = ShortArray(seg * 3)
+                val freqs = doubleArrayOf(90.0, 1000.0, 6000.0)
+                for (k in 0 until 3) for (n in 0 until seg) {
+                    val fade = minOf(1.0, minOf(n, seg - n) / 800.0)
+                    pcm[k * seg + n] = (Math.sin(2 * Math.PI * freqs[k] * n / rate) * 9000 * fade).toInt().toShort()
+                }
+                track = android.media.AudioTrack.Builder()
+                    .setAudioAttributes(
+                        android.media.AudioAttributes.Builder()
+                            .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                            .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC).build(),
+                    )
+                    .setAudioFormat(
+                        android.media.AudioFormat.Builder().setEncoding(android.media.AudioFormat.ENCODING_PCM_16BIT)
+                            .setSampleRate(rate).setChannelMask(android.media.AudioFormat.CHANNEL_OUT_MONO).build(),
+                    )
+                    .setBufferSizeInBytes(pcm.size * 2)
+                    .setTransferMode(android.media.AudioTrack.MODE_STATIC)
+                    .build()
+                track.write(pcm, 0, pcm.size)
+                dp = runCatching { buildDynamicsFor(track.audioSessionId) }.getOrNull()
+                le = runCatching { LoudnessEnhancer(track.audioSessionId) }.getOrNull()
+                dp?.let { applyDynamics(it, le, s) }
+                track.play()
+                Thread.sleep(1700)
+            } catch (e: InterruptedException) {
+                // a newer preview replaced this one
+            } catch (e: Exception) {
+                Log.w(TAG, "preview failed: ${e.javaClass.simpleName}")
+            } finally {
+                runCatching { track?.stop() }
+                runCatching { track?.release() }
+                runCatching { dp?.release() }
+                runCatching { le?.release() }
+            }
+        }.also { it.isDaemon = true; it.start() }
+    }
+
+    @Volatile
+    private var previewJob: Thread? = null
+
     /** Pushes the current state into the audio effects. */
     private fun applyAll() {
         val s = _state.value
-        runCatching {
-            val dp = dynamics ?: return@runCatching
-            // 저음 탄탄 also lifts the lowest two bands, so the bass slider is felt even on a small driver.
-            val extra = floatArrayOf(s.bass / 100f * 9f, s.bass / 100f * 4f, 0f, 0f, 0f)
-            var peak = 0f
-            for (i in 0 until EDGE_HZ.size) {
-                val gain = (sliderDb(s.bands.getOrElse(i) { 50 }) + extra[i]).coerceIn(-EQ_RANGE_DB - 9f, EQ_RANGE_DB + 9f)
-                peak = maxOf(peak, gain)
-                dp.setPostEqBandAllChannelsTo(i, DynamicsProcessing.EqBand(true, EDGE_HZ[i], gain))
-            }
-            // Pre-gain eats the headroom a boost needs, the limiter (-1 dB) catches what is left.
-            dp.setInputGainAllChannelsTo(-(peak * 0.5f).coerceAtLeast(0f))
-            dp.setLimiterAllChannelsTo(DynamicsProcessing.Limiter(true, true, 0, 1f, 60f, 10f, -1f, 0f))
-            dp.enabled = true
-            // Make the lost level back up so a boosted preset is louder, not just different.
-            loudness?.let { le -> le.setTargetGain((peak * 0.5f * 100f).toInt().coerceIn(0, 1500)); le.enabled = peak > 0f }
-        }.onFailure { Log.w(TAG, "dynamics apply failed: ${it.javaClass.simpleName}") }
+        runCatching { dynamics?.let { applyDynamics(it, loudness, s) } }
+            .onFailure { Log.w(TAG, "dynamics apply failed: ${it.javaClass.simpleName}") }
 
         runCatching {
             val eq = equalizer ?: return@runCatching

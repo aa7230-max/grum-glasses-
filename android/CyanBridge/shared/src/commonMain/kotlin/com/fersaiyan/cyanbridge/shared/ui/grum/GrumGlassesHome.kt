@@ -153,6 +153,7 @@ data class GrumAudioUi(
     val bassAvailable: Boolean = false,
     val bandLabels: List<String> = listOf("60", "230", "910", "3.6k", "14k"),
     val error: String? = null,
+    val status: String = "",
 )
 
 /** One quick vocal / melody memo. */
@@ -225,6 +226,7 @@ data class GrumActions(
     val onAudioBand: (Int, Int) -> Unit = { _, _ -> },
     val onAudioSpace: (Int) -> Unit = {},
     val onAudioBass: (Int) -> Unit = {},
+    val onAudioPreview: () -> Unit = {},
     // 녹음메모
     val onMemoAdd: (String, String) -> Unit = { _, _ -> },
     // 채팅

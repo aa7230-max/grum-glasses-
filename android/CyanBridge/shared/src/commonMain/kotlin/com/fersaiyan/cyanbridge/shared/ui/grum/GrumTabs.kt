@@ -475,6 +475,19 @@ fun GrumAudioTab(audio: GrumAudioUi, actions: GrumActions) {
             }
         }
 
+        GrumCard(title = "소리 들어보기", icon = { Icon(Icons.Outlined.VolumeUp, contentDescription = null, tint = MaterialTheme.colorScheme.primary) }) {
+            Button(
+                onClick = actions.onAudioPreview,
+                shapes = ButtonDefaults.shapes(),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+            ) { Text("▶ 저음 · 중음 · 고음 들어보기", fontWeight = FontWeight.Bold) }
+            Text(
+                audio.status.ifBlank { "슬라이더를 놓으면 자동으로 들려 줘요" },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+
         GrumCard(title = "이퀄라이저 프리셋", icon = { Icon(Icons.Outlined.GraphicEq, contentDescription = null, tint = MaterialTheme.colorScheme.primary) }) {
             val presets = listOf("기본", "보컬 선명", "공간감 넓게", "저음 탄탄")
             presets.chunked(2).forEach { pair ->
@@ -483,13 +496,13 @@ fun GrumAudioTab(audio: GrumAudioUi, actions: GrumActions) {
                         val chosen = audio.preset == name
                         if (chosen) {
                             Button(
-                                onClick = { actions.onAudioPreset(name) },
+                                onClick = { actions.onAudioPreset(name); actions.onAudioPreview() },
                                 shapes = ButtonDefaults.shapes(),
                                 modifier = Modifier.weight(1f).heightIn(min = 50.dp),
                             ) { Text(name, fontWeight = FontWeight.Bold) }
                         } else {
                             FilledTonalButton(
-                                onClick = { actions.onAudioPreset(name) },
+                                onClick = { actions.onAudioPreset(name); actions.onAudioPreview() },
                                 shapes = ButtonDefaults.shapes(),
                                 modifier = Modifier.weight(1f).heightIn(min = 50.dp),
                             ) { Text(name) }
@@ -525,6 +538,7 @@ fun GrumAudioTab(audio: GrumAudioUi, actions: GrumActions) {
                     Slider(
                         value = value.toFloat(),
                         onValueChange = { actions.onAudioBand(i, it.roundToInt()) },
+                        onValueChangeFinished = actions.onAudioPreview,
                         valueRange = 0f..100f,
                         enabled = audio.eqAvailable,
                         modifier = Modifier.weight(0.62f).semantics { contentDescription = "${labels.getOrElse(i) { "" }}Hz 밴드" },
@@ -556,6 +570,7 @@ fun GrumAudioTab(audio: GrumAudioUi, actions: GrumActions) {
             Slider(
                 value = audio.bass.toFloat(),
                 onValueChange = { actions.onAudioBass(it.roundToInt()) },
+                onValueChangeFinished = actions.onAudioPreview,
                 valueRange = 0f..100f,
                 enabled = audio.bassAvailable,
                 modifier = Modifier.fillMaxWidth().semantics { contentDescription = "저음" },
