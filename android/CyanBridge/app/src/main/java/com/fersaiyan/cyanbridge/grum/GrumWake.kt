@@ -159,14 +159,13 @@ object GrumWake {
                         _state.value = _state.value.copy(triggers = _state.value.triggers + 1, message = null)
                         Log.i(TAG, "wake word heard")
                         answerTheCall(app)
-                        delay(600)
                     } else {
-                        delay(150)
+                        delay(30)
                     }
                 }
                 Kind.SILENCE -> {
                     straightErrors = 0
-                    delay(200)
+                    delay(30)
                 }
                 Kind.ERROR -> {
                     straightErrors += 1
@@ -221,7 +220,7 @@ object GrumWake {
         scope.launch {
             if (GrumEye.isTalking()) return@launch
             // No spoken cue: the beep says "I hear you", and the microphone opens at once so nothing is missed or delayed.
-            delay(180)
+            delay(60)
             // Voice only: she listens and talks; the camera opens when asked ("이거 보여?") or by the button.
             GrumEye.startConversation(app, look = false)
         }
