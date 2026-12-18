@@ -219,10 +219,9 @@ object GrumWake {
             runCatching { sp.awaitStarted() }
             runCatching { sp.speakVision(GrumEyeScript.WAKE_CUE) }
                 .onFailure { Log.w(TAG, "cue failed: ${it.javaClass.simpleName}") }
-            // Start the look right away: the photo takes a moment, so her cue and the camera run together.
             delay(450)
-            // She looks, answers, and keeps listening — the same continuous talk as the home button.
-            GrumEye.startConversation(app)
+            // Voice only: she listens and talks; the camera opens when asked ("이거 보여?") or by the button.
+            GrumEye.startConversation(app, look = false)
         }
     }
 

@@ -1208,6 +1208,7 @@ class MainActivity : AppCompatActivity() {
                     com.fersaiyan.cyanbridge.grum.GrumEye.stopConversation(this)
                     grumLiveFullscreen = false
                 },
+                onLook = { com.fersaiyan.cyanbridge.grum.GrumEye.lookNow(this) },
                 onClose = {
                     if (grumEyeState.conversation) com.fersaiyan.cyanbridge.grum.GrumEye.stopConversation(this)
                     grumLiveFullscreen = false

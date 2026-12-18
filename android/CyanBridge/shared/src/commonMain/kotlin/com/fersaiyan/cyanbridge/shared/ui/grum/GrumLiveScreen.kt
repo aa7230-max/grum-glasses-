@@ -25,10 +25,17 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -48,6 +55,8 @@ fun GrumLiveScreen(
     onStop: () -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    /** "지금 보기": take a fresh photo and let 구름이 look at it (the talk goes on). */
+    onLook: () -> Unit = {},
     /** Draws the JPEG bytes (platform decoder); null keeps the screen without a preview. */
     photoImage: (@Composable (ByteArray, Modifier) -> Unit)? = null,
 ) {
@@ -132,12 +141,18 @@ fun GrumLiveScreen(
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSecondaryContainer,
                         )
-                        Text(reply, style = MaterialTheme.typography.bodyLarge)
+                        GrumAnswerText(reply, MaterialTheme.typography.bodyLarge)
                     }
                 }
             }
 
             if (eye.conversation) {
+                OutlinedButton(
+                    onClick = onLook,
+                    enabled = !eye.busy,
+                    shapes = ButtonDefaults.shapes(),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+                ) { Text("지금 보기 (사진 찍어서 보여주기)", style = MaterialTheme.typography.titleMedium) }
                 Button(
                     onClick = onStop,
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
@@ -152,12 +167,28 @@ fun GrumLiveScreen(
                 ) { Text("돌아가기", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) }
             }
             Text(
-                "안경으로 보는 걸 구름이가 바로 받아서 답해요 · '다시 봐줘'라고 하면 새로 찍고, '그만'이라고 하면 끝나요",
+                "'헤이 구름'이라고 부르면 말로만 대화해요 · '이거 보여?'라고 하거나 버튼을 누르면 사진을 찍어 같이 봐요 · '그만'이라고 하면 끝나요",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth(),
             )
         }
+    }
+}
+
+/** The answer, folded to a few lines until the owner taps it open (long answers used to fill the screen). */
+@Composable
+internal fun GrumAnswerText(reply: String, style: TextStyle) {
+    var open by remember(reply.take(24)) { mutableStateOf(false) }
+    val long = reply.length > 90
+    Text(
+        reply,
+        style = style,
+        maxLines = if (open || !long) Int.MAX_VALUE else 3,
+        overflow = TextOverflow.Ellipsis,
+    )
+    if (long) {
+        TextButton(onClick = { open = !open }, shapes = ButtonDefaults.shapes()) { Text(if (open) "접기" else "펼치기") }
     }
 }

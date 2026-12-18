@@ -573,11 +573,11 @@ private fun EyeSection(
                                 "solve" -> "구름이의 문제 풀이"
                                 "remember" -> "구름이의 정리"
                                 else -> "구름이의 답"
-                            } + if (eye.turns > 1) " · $eye.turns번째" else "",
+                            } + if (eye.turns > 1) " · ${eye.turns}번째" else "",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSecondaryContainer,
                         )
-                        Text(reply, style = MaterialTheme.typography.bodyMedium)
+                        GrumAnswerText(reply, MaterialTheme.typography.bodyMedium)
                     }
                 }
             }

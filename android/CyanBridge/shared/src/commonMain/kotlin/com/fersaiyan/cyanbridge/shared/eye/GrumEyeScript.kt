@@ -88,6 +88,25 @@ object GrumEyeScript {
         return t.isNotEmpty() && RELOOK.containsMatchIn(t)
     }
 
+    /** "이거 보여? / 이게 뭐야 / 읽어줘 / 이 문제 풀어줘": the owner wants 구름이 to look through the camera now. */
+    private val LOOK_NOW = Regex(
+        "(보여|봐줘|봐봐|봐볼래|찍어|읽어줘|읽어봐|풀어|풀이|이문제|" +
+            "(이거|이게|이건|저거|저게|저건|여기|이글씨|이책).{0,6}(뭐|무슨|알려|설명|어때|맞|읽))",
+    )
+
+    fun wantsLook(said: String?): Boolean {
+        val t = normalize(said)
+        return t.isNotEmpty() && LOOK_NOW.containsMatchIn(t)
+    }
+
+    /** Reading small text or solving: worth the slower, sharper photo. */
+    private val SOLVE = Regex("(풀어|풀이|문제|정답|읽어|글씨|숫자|수식)")
+
+    fun wantsSolve(said: String?): Boolean {
+        val t = normalize(said)
+        return t.isNotEmpty() && SOLVE.containsMatchIn(t)
+    }
+
     /** A frame older than this (ms) is replaced by a fresh one before a follow-up is answered. */
     const val FRAME_MAX_AGE_MS: Long = 8_000L
 
@@ -120,7 +139,7 @@ object GrumEyeScript {
     }
 
     /** What 구름이 answers the moment she is called. */
-    const val WAKE_CUE: String = "응, 구름아. 뭐 보고 싶어?"
+    const val WAKE_CUE: String = "응, 구름아. 말해 줘."
 
     // ---- "멈춰 / 그만 / 정지 / 끝 / 스톱" — the owner stops the quiz or the talk by voice -------------
 

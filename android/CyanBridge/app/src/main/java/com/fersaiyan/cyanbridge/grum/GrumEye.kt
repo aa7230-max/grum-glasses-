@@ -63,8 +63,8 @@ import kotlin.coroutines.resume
  * - **look()**: one frame → 구름이 answers (vision rule: read the writing, name the thing, never guess).
  * - **solve()**: 문제 풀이 — reads the text/formula/choices and answers 공식 → 풀이 → 정답.
  * - **startConversation()**: continuous talk. After each answer she listens for the follow-up; "다시 봐줘 / 지금 이건
- *   뭐야" or a frame older than [GrumEyeScript.FRAME_MAX_AGE_MS] takes a **fresh frame**, and the last lines of this
- *   talk travel with every request (`history`). "그만" or two silent turns end it.
+ *   뭐야" / "이거 보여?" / the 지금 보기 button takes a **fresh frame** (1.0.11: only then — "헤이 구름" alone is a voice-only
+ *   talk), and the last lines of this talk travel with every request (`history`). "그만" or two silent turns end it.
  * - **remember()**: the same frame, kept in her notes (`add_note`, folder "구름이 눈"; phone fallback).
  * - **setQuiet()**: 조용한 동행 — Live stops, only the wake word / button wakes her.
  * - **quickMemo()**: a vocal / melody idea saved at once (notes folder "보컬·악상 메모" + phone copy).
@@ -155,6 +155,10 @@ object GrumEye {
     @Volatile
     private var recognizer: SpeechRecognizer? = null
 
+    /** Lets a button end the current microphone wait with a made-up line (see [lookNow]). */
+    @Volatile
+    private var wakeListen: ((Heard) -> Unit)? = null
+
     /** Asked to stop (button) while a turn is in flight. */
     @Volatile
     private var stopRequested = false
@@ -199,7 +203,7 @@ object GrumEye {
     }
 
     /** 연속 대화 시작: look once, answer, then keep listening for follow-ups ("계속 보면서 대화"). */
-    fun startConversation(context: Context, problem: Boolean = false) {
+    fun startConversation(context: Context, problem: Boolean = false, look: Boolean = true) {
         val app = context.applicationContext
         if (job?.isActive == true) {
             Toast.makeText(app, "아직 구름이가 보고 있어요", Toast.LENGTH_SHORT).show()
@@ -221,7 +225,7 @@ object GrumEye {
         stopRequested = false
         _state.value = _state.value.copy(
             busy = true,
-            stage = "안경으로 사진 찍는 중…",
+            stage = if (look) "안경으로 사진 찍는 중…" else "듣고 있어요… 말해 주세요",
             error = null,
             answer = null,
             conversation = true,
@@ -233,7 +237,7 @@ object GrumEye {
         )
         job = scope.launch {
             try {
-                runConversation(app, problem)
+                runConversation(app, problem, look)
             } catch (e: Exception) {
                 Log.w(TAG, "talk failed: ${e.javaClass.simpleName}")
                 _state.value = _state.value.copy(
@@ -252,6 +256,20 @@ object GrumEye {
                 )
             }
         }
+    }
+
+    /** "지금 보기" button: during a talk, ends the wait for speech so the next turn takes a fresh photo; otherwise starts a looking talk. */
+    fun lookNow(context: Context) {
+        if (!conversationActive) {
+            startConversation(context, look = true)
+            return
+        }
+        if (_state.value.busy) {
+            Toast.makeText(context.applicationContext, "답하는 중이에요. 끝나면 눌러 주세요", Toast.LENGTH_SHORT).show()
+            return
+        }
+        cancelListening()
+        wakeListen?.invoke(Heard(HeardKind.TEXT, "지금 이거 봐줘"))
     }
 
     /** Ends the continuous talk ("그만" button). The answer already on screen stays. */
@@ -333,7 +351,7 @@ object GrumEye {
             problem -> GrumEyeScript.problem(asked)
             else -> GrumEyeScript.question(asked)
         }
-        val jpeg = capture(context)
+        val jpeg = capture(context, sharp = problem)
         stage("구름이가 보고 있어요…")
 
         if (remember) {
@@ -374,68 +392,69 @@ object GrumEye {
 
     // ---- continuous talk ---------------------------------------------------------------------------------------
 
-    private suspend fun runConversation(context: Context, startWithProblem: Boolean) {
+    private suspend fun runConversation(context: Context, startWithProblem: Boolean, startWithLook: Boolean) {
         val history = ArrayList<Line>()
-        val problemMode = startWithProblem
+        var problemMode = startWithProblem
         var jpeg: ByteArray? = null
-        var frameAt = 0L
         var turns = 0
-        var pendingQuestion: String = if (problemMode) GrumEyeScript.problem(null) else GrumEyeScript.question(null)
+        // Voice only until a look is asked for: the first look comes with the button, later ones with "이거 보여?" etc.
+        var needFrame = startWithLook
+        var pendingQuestion: String? = when {
+            !startWithLook -> null
+            problemMode -> GrumEyeScript.problem(null)
+            else -> GrumEyeScript.question(null)
+        }
         var pendingSpoken: String = if (problemMode) "사진 속 문제를 풀어 줘" else "지금 눈으로 보기"
-        var first = true
 
         while (conversationActive && !stopRequested) {
-            // 1) a fresh frame when there is none, at the start, or when the last one is getting old.
-            //    If the new shot cannot be transferred, the last good frame carries the talk on.
-            val now = System.currentTimeMillis()
-            if (jpeg == null || first || GrumEyeScript.shouldRecapture(null, now - frameAt)) {
-                stage("안경으로 사진 찍는 중…")
-                try {
-                    jpeg = capture(context)
-                    frameAt = System.currentTimeMillis()
-                } catch (e: Exception) {
-                    if (jpeg == null) throw e
-                    Log.w(TAG, "recapture failed, using the last frame: ${e.message}")
-                    _state.value = _state.value.copy(stage = "새 사진 대신 방금 본 화면으로 이어가요…")
-                    try { delay(400) } catch (c: kotlinx.coroutines.CancellationException) { throw c }
-                }
-            }
-            val frame = jpeg ?: break
-
-            // 2) ask 구름이 (streaming; the first sentence is spoken the moment it exists)
-            _state.value = _state.value.copy(
-                busy = true,
-                stage = if (turns == 0) "구름이가 보고 있어요…" else "구름이가 답하는 중…",
-                error = null,
-                listening = false,
-            )
-            val t0 = System.currentTimeMillis()
             val question = pendingQuestion
-            val spokenByUser = pendingSpoken
-            val reply = askStreamingOrFallback(context, question, frame, history) { partial ->
-                _state.value = _state.value.copy(answer = partial)
-            }.trim()
-            if (reply.isEmpty()) throw IllegalStateException("서버가 답을 주지 않았어요")
-            turns += 1
-            if (spokenByUser.isNotBlank()) history.add(Line(true, spokenByUser))
-            history.add(Line(false, reply))
-            while (history.size > HISTORY_MAX) history.removeAt(0)
-            GrumChat.append(context, fromUser = true, text = spokenByUser.ifBlank { question }, tag = "안경")
-            GrumChat.append(context, fromUser = false, text = reply, tag = if (problemMode) "문제" else "눈")
-            runCatching { GrumLive.log(context, spokenByUser.ifBlank { question }, reply) }
-            _state.value = _state.value.copy(
-                answer = reply,
-                turns = turns,
-                busy = false,
-                stage = "",
-                canSaveWrong = problemMode,
-            )
-            prefs(context).edit().putString(KEY_LAST_ANSWER, reply).apply()
-            Log.i(TAG, "talk turn $turns in ${System.currentTimeMillis() - t0}ms")
-            first = false
-            if (!conversationActive || stopRequested) break
+            if (question != null) {
+                // 1) a fresh frame only when a look was asked for; if the shot fails the last good frame carries on.
+                if (needFrame) {
+                    stage("안경으로 사진 찍는 중…")
+                    try {
+                        jpeg = capture(context, sharp = problemMode)
+                    } catch (e: Exception) {
+                        if (jpeg == null) throw e
+                        Log.w(TAG, "capture failed, going on without a new frame: ${e.message}")
+                        _state.value = _state.value.copy(stage = "새 사진을 못 받았어요. 방금 본 화면으로 이어가요…")
+                    }
+                    needFrame = false
+                }
 
-            // 3) listen for the follow-up until something is heard or she has been quiet long enough
+                // 2) ask 구름이 (streaming; the first sentence is spoken the moment it exists)
+                _state.value = _state.value.copy(
+                    busy = true,
+                    stage = if (turns == 0) "구름이가 보고 있어요…" else "구름이가 답하는 중…",
+                    error = null,
+                    listening = false,
+                )
+                val t0 = System.currentTimeMillis()
+                val spokenByUser = pendingSpoken
+                val reply = askStreamingOrFallback(context, question, jpeg, history) { partial ->
+                    _state.value = _state.value.copy(answer = partial)
+                }.trim()
+                if (reply.isEmpty()) throw IllegalStateException("서버가 답을 주지 않았어요")
+                turns += 1
+                if (spokenByUser.isNotBlank()) history.add(Line(true, spokenByUser))
+                history.add(Line(false, reply))
+                while (history.size > HISTORY_MAX) history.removeAt(0)
+                GrumChat.append(context, fromUser = true, text = spokenByUser.ifBlank { question }, tag = "안경")
+                GrumChat.append(context, fromUser = false, text = reply, tag = if (problemMode) "문제" else "눈")
+                runCatching { GrumLive.log(context, spokenByUser.ifBlank { question }, reply) }
+                _state.value = _state.value.copy(
+                    answer = reply,
+                    turns = turns,
+                    busy = false,
+                    stage = "",
+                    canSaveWrong = problemMode,
+                )
+                prefs(context).edit().putString(KEY_LAST_ANSWER, reply).apply()
+                Log.i(TAG, "talk turn $turns in ${System.currentTimeMillis() - t0}ms")
+                if (!conversationActive || stopRequested) break
+            }
+
+            // 3) listen for the next thing until something is heard or she has been quiet long enough
             var heardText: String? = null
             var silent = 0
             while (conversationActive && !stopRequested && heardText == null) {
@@ -474,26 +493,14 @@ object GrumEye {
             val text = heardText
             if (!conversationActive || stopRequested || text == null) break
 
-            // 4) "다시 봐줘 / 지금 이건 뭐야" or an old frame → a fresh frame; the last lines go along as history
-            val age = System.currentTimeMillis() - frameAt
-            val relook = GrumEyeScript.wantsLookAgain(text)
-            if (relook || age >= GrumEyeScript.FRAME_MAX_AGE_MS) {
-                stage("다시 보는 중…")
-                try {
-                    jpeg = capture(context)
-                    frameAt = System.currentTimeMillis()
-                } catch (e: Exception) {
-                    if (jpeg == null) throw e
-                    Log.w(TAG, "relook failed, using the last frame: ${e.message}")
-                    _state.value = _state.value.copy(stage = "새 사진 대신 방금 본 화면으로 이어가요…")
-                }
-                pendingQuestion = when {
-                    problemMode -> GrumEyeScript.problem(text)
-                    relook -> GrumEyeScript.question(text)
-                    else -> GrumEyeScript.followUp("$text (방금 새로 찍은 화면이야)")
-                }
+            // 4) a look was asked for ("이거 보여?", "다시 봐줘", "이 문제 풀어줘") → fresh frame; otherwise just talk
+            val look = GrumEyeScript.wantsLook(text) || GrumEyeScript.wantsLookAgain(text)
+            if (look) {
+                needFrame = true
+                problemMode = problemMode || GrumEyeScript.wantsSolve(text)
+                pendingQuestion = if (problemMode) GrumEyeScript.problem(text) else GrumEyeScript.question(text)
             } else {
-                pendingQuestion = if (problemMode) GrumEyeScript.problem(text) else GrumEyeScript.followUp(text)
+                pendingQuestion = if (jpeg == null) text else GrumEyeScript.followUp(text)
             }
             pendingSpoken = text
         }
@@ -552,8 +559,10 @@ object GrumEye {
             if (done) return
             done = true
             timeout.cancel()
+            wakeListen = null
             if (cont.isActive) cont.resume(h)
         }
+        wakeListen = ::finish
         runCatching {
             rec.setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(params: Bundle?) {}
@@ -943,8 +952,19 @@ object GrumEye {
     }
 
     /** One fresh frame from the glasses, kept under the app's cache (shrunk for a fast upload, text kept legible). */
-    private suspend fun capture(context: Context): ByteArray = withContext(Dispatchers.IO) {
-        val photo = GlassesAiPhotoCapture(context).capture(quality = ImageThumbnailQuality.CLEARER.sdkValue)
+    private suspend fun capture(context: Context, sharp: Boolean = false): ByteArray = withContext(Dispatchers.IO) {
+        // Small print (problems, screens) gets the sharpest thumbnail; if the glasses refuse it, the usual one.
+        val photo = try {
+            GlassesAiPhotoCapture(context).capture(
+                quality = (if (sharp) ImageThumbnailQuality.DETAILED else ImageThumbnailQuality.CLEARER).sdkValue,
+            )
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (!sharp) throw e
+            Log.w(TAG, "sharp shot failed, trying the usual one: ${e.javaClass.simpleName}")
+            GlassesAiPhotoCapture(context).capture(quality = ImageThumbnailQuality.CLEARER.sdkValue)
+        }
         if (photo.jpeg.isEmpty()) throw IllegalStateException("사진이 비어 있어요")
         val small = shrink(photo.jpeg)
         if (small.size > MAX_IMAGE_BYTES) throw IllegalStateException("사진이 너무 커요")
