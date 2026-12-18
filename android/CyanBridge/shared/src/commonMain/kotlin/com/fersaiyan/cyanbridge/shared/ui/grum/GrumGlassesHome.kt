@@ -127,6 +127,8 @@ data class GrumEyeUi(
     val mode: String = "",
     val turns: Int = 0,
     val canSaveWrong: Boolean = false,
+    /** JPEG the glasses just took, shown on the live screen next to 구름이's answer. */
+    val photo: ByteArray? = null,
 )
 
 /** "헤이 구름" call: the toggle state and what the listener is doing. */

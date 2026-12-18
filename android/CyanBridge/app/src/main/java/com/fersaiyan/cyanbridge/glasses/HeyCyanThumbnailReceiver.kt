@@ -18,7 +18,7 @@ class HeyCyanThumbnailTransferException(message: String, cause: Throwable? = nul
 /** Caller must hold the Android background permit through receive AND cleanup. */
 internal class HeyCyanThumbnailReceiver(
     private val transport: Transport = SdkTransport(),
-    private val decode: (ByteArray) -> Boolean = GlassesPhotoValidation::isCompleteJpeg,
+    private val decode: (ByteArray) -> Boolean = { GlassesPhotoValidation.isCompleteJpeg(repairJpeg(it)) },
     private val timeoutMs: Long = 10_000,
     private val quietMs: Long = 750,
     private val drainLimitMs: Long = 2_000,
@@ -82,9 +82,10 @@ internal class HeyCyanThumbnailReceiver(
                         synchronized(lock) { attempt = null }
                     }
                     check(valid()) { "Photo command ownership expired" }
+                    if (bytes != null) Log.i(TAG, "image in: ${describe(bytes)} decodable=${decode(bytes)}")
                     if (bytes != null && decode(bytes)) {
                         onImage?.invoke()
-                        return bytes
+                        return repairJpeg(bytes)
                     }
                     Log.w(TAG, "attempt=${number + 1} stalled packets=${attemptNow.nextIndex}/${attemptNow.totalCount} bytes=${attemptNow.bytes.size()} aborted=${attemptNow.aborted}")
                     if (bytes != null) {
@@ -113,7 +114,7 @@ internal class HeyCyanThumbnailReceiver(
                 check(valid()) { "Photo command ownership expired" }
                 if (bytes != null && decode(bytes)) {
                     onImage?.invoke()
-                    return bytes
+                    return repairJpeg(bytes)
                 }
                 Log.w(TAG, "attempt=${number + 1} failed packets=${current.nextIndex} bytes=${current.bytes.size()}")
                 // Keep the SAME raw handler while draining; it never chains discarded packets.
@@ -250,8 +251,25 @@ internal class HeyCyanThumbnailReceiver(
         }
     }
 
-    private companion object {
-        const val TAG = "HeyCyanThumbnail"
+    internal companion object {
+        /**
+         * The M08T sends a fixed 32 KiB thumbnail buffer: the JPEG, then zero padding (or a cut tail with no end
+         * marker). Cut at the last end-of-image marker; when there is none, close the image ourselves so the
+         * decoder shows what arrived instead of the whole photo being thrown away.
+         */
+        fun repairJpeg(raw: ByteArray): ByteArray {
+            if (raw.size < 4 || raw[0] != 0xFF.toByte() || raw[1] != 0xD8.toByte()) return raw
+            var end = raw.size
+            while (end > 2 && raw[end - 1] == 0.toByte()) end--
+            var i = end - 2
+            while (i >= 2 && !(raw[i] == 0xFF.toByte() && raw[i + 1] == 0xD9.toByte())) i--
+            if (i >= 2) return raw.copyOf(i + 2)
+            return raw.copyOf(end) + byteArrayOf(0xFF.toByte(), 0xD9.toByte())
+        }
+
+        private fun hex(b: ByteArray, from: Int, to: Int) = (from until to).joinToString("") { "%02x".format(b[it]) }
+        fun describe(raw: ByteArray) = "size=${raw.size} head=${hex(raw, 0, minOf(4, raw.size))} tail=${hex(raw, maxOf(0, raw.size - 6), raw.size)}"
+        private const val TAG = "HeyCyanThumbnail"
         const val MAX_BYTES = 4 * 1024 * 1024
         const val RESUME_ATTEMPTS = 5
         /** Below the glasses' own 3 s transfer timeout, so a resume still finds their session open. */

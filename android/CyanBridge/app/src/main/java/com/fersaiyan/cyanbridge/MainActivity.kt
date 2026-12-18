@@ -1,5 +1,6 @@
 package com.fersaiyan.cyanbridge
 
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import com.fersaiyan.cyanbridge.ui.main.GlassesLiveVideoSlot
 import com.fersaiyan.cyanbridge.ui.WelcomeDestination
@@ -1210,6 +1211,12 @@ class MainActivity : AppCompatActivity() {
                 onClose = {
                     if (grumEyeState.conversation) com.fersaiyan.cyanbridge.grum.GrumEye.stopConversation(this)
                     grumLiveFullscreen = false
+                },
+                photoImage = { bytes, mod ->
+                    val bmp = androidx.compose.runtime.remember(bytes) {
+                        android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+                    }
+                    if (bmp != null) androidx.compose.foundation.Image(bmp, contentDescription = "안경 사진", modifier = mod, contentScale = androidx.compose.ui.layout.ContentScale.Fit)
                 },
             )
             GlassesRootDialogs()

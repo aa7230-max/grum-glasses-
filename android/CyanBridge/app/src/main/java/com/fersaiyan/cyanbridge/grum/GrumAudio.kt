@@ -3,7 +3,9 @@ package com.fersaiyan.cyanbridge.grum
 import android.content.Context
 import android.media.AudioManager
 import android.media.audiofx.BassBoost
+import android.media.audiofx.DynamicsProcessing
 import android.media.audiofx.Equalizer
+import android.media.audiofx.LoudnessEnhancer
 import android.media.audiofx.Virtualizer
 import android.util.Log
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -14,7 +16,9 @@ import org.json.JSONArray
 /**
  * 음향 조절 칸 — the phone's output (and so the glasses) made to fit the owner's ear:
  * - **volume**: [AudioManager.STREAM_MUSIC] (0..max)
- * - **equalizer**: five hand sliders at 60 Hz · 230 Hz · 910 Hz · 3.6 kHz · 14 kHz (0..100, 50 = 0 dB)
+ * - **equalizer**: five hand sliders at 60 Hz · 230 Hz · 910 Hz · 3.6 kHz · 14 kHz (0..100, 50 = 0 dB, ±[EQ_RANGE_DB] dB).
+ *   Runs on [DynamicsProcessing] (multi-band post-EQ + input gain + limiter) with a [LoudnessEnhancer] makeup;
+ *   the old [Equalizer] (±15 dB at best, often ignored by Bluetooth outputs) is only the fallback.
  * - **공간감**: [Virtualizer] strength 0..100
  * - **저음 탄탄**: [BassBoost] strength 0..100
  * - four presets (기본 · 보컬 선명 · 공간감 넓게 · 저음 탄탄); touching any slider makes it "직접 조절".
@@ -29,6 +33,9 @@ object GrumAudio {
     private const val KEY_BANDS = "bands"
     private const val KEY_SPACE = "space"
     private const val KEY_BASS = "bass"
+
+    /** Slider 0 / 100 map to -/+ this many dB, so a full slider is plainly audible on a Bluetooth output. */
+    const val EQ_RANGE_DB = 15f
 
     /** The five slider bands in Hz — the labels the screen shows. */
     val BAND_HZ: List<Int> = listOf(60, 230, 910, 3600, 14000)
@@ -67,6 +74,8 @@ object GrumAudio {
 
     private var audioManager: AudioManager? = null
     private var equalizer: Equalizer? = null
+    private var dynamics: DynamicsProcessing? = null
+    private var loudness: LoudnessEnhancer? = null
     private var virtualizer: Virtualizer? = null
     private var bassBoost: BassBoost? = null
     private var bandMap: IntArray? = null
@@ -119,12 +128,25 @@ object GrumAudio {
     }
 
     private fun ensureEffects(am: AudioManager) {
-        if (equalizer != null || virtualizer != null || bassBoost != null) return
+        if (dynamics != null || equalizer != null || virtualizer != null || bassBoost != null) return
         // Audio session 0 = the output mix, so the effect colours every player (music, 구름이 voice, TTS).
         val session = 0
         var err: String? = null
 
-        runCatching { Equalizer(0, session) }
+        runCatching { buildDynamics(session) }
+            .onSuccess { dp ->
+                dynamics = dp
+                _state.value = _state.value.copy(
+                    eqAvailable = true,
+                    bandLevelRange = (-EQ_RANGE_DB * 100).toInt() to (EQ_RANGE_DB * 100).toInt(),
+                )
+            }
+            .onFailure { Log.w(TAG, "DynamicsProcessing unavailable: ${it.javaClass.simpleName}") }
+        runCatching { LoudnessEnhancer(session) }
+            .onSuccess { loudness = it }
+            .onFailure { Log.w(TAG, "LoudnessEnhancer unavailable: ${it.javaClass.simpleName}") }
+
+        if (dynamics == null) runCatching { Equalizer(0, session) }
             .onSuccess { eq ->
                 equalizer = eq
                 val range = runCatching { eq.bandLevelRange }.getOrNull()
@@ -170,9 +192,42 @@ object GrumAudio {
         if (err != null && _state.value.error == null) _state.value = _state.value.copy(error = err)
     }
 
+    /** Band upper edges (Hz) of the five sliders: each centre sits between its edges. */
+    private val EDGE_HZ = floatArrayOf(120f, 450f, 1800f, 7000f, 20000f)
+
+    private fun buildDynamics(session: Int): DynamicsProcessing {
+        val config = DynamicsProcessing.Config.Builder(
+            DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION, 2,
+            false, 0, false, 0, true, EDGE_HZ.size, true,
+        ).build()
+        val dp = DynamicsProcessing(0, session, config)
+        dp.enabled = true
+        return dp
+    }
+
+    private fun sliderDb(v: Int): Float = (v - 50) / 50f * EQ_RANGE_DB
+
     /** Pushes the current state into the audio effects. */
     private fun applyAll() {
         val s = _state.value
+        runCatching {
+            val dp = dynamics ?: return@runCatching
+            // 저음 탄탄 also lifts the lowest two bands, so the bass slider is felt even on a small driver.
+            val extra = floatArrayOf(s.bass / 100f * 9f, s.bass / 100f * 4f, 0f, 0f, 0f)
+            var peak = 0f
+            for (i in 0 until EDGE_HZ.size) {
+                val gain = (sliderDb(s.bands.getOrElse(i) { 50 }) + extra[i]).coerceIn(-EQ_RANGE_DB - 9f, EQ_RANGE_DB + 9f)
+                peak = maxOf(peak, gain)
+                dp.setPostEqBandAllChannelsTo(i, DynamicsProcessing.EqBand(true, EDGE_HZ[i], gain))
+            }
+            // Pre-gain eats the headroom a boost needs, the limiter (-1 dB) catches what is left.
+            dp.setInputGainAllChannelsTo(-(peak * 0.5f).coerceAtLeast(0f))
+            dp.setLimiterAllChannelsTo(DynamicsProcessing.Limiter(true, true, 0, 1f, 60f, 10f, -1f, 0f))
+            dp.enabled = true
+            // Make the lost level back up so a boosted preset is louder, not just different.
+            loudness?.let { le -> le.setTargetGain((peak * 0.5f * 100f).toInt().coerceIn(0, 1500)); le.enabled = peak > 0f }
+        }.onFailure { Log.w(TAG, "dynamics apply failed: ${it.javaClass.simpleName}") }
+
         runCatching {
             val eq = equalizer ?: return@runCatching
             val map = bandMap ?: return@runCatching
@@ -243,6 +298,10 @@ object GrumAudio {
 
     /** Frees the audio effects (the Activity is gone). */
     fun release() {
+        runCatching { dynamics?.release() }
+        runCatching { loudness?.release() }
+        dynamics = null
+        loudness = null
         runCatching { equalizer?.release() }
         runCatching { virtualizer?.release() }
         runCatching { bassBoost?.release() }

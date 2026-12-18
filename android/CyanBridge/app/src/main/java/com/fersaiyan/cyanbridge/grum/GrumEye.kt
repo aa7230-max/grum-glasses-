@@ -113,6 +113,8 @@ object GrumEye {
         val turns: Int = 0,
         /** Whether the last answer can be kept as a wrong-answer note (solve mode). */
         val canSaveWrong: Boolean = false,
+        /** The photo the glasses just took (what 구름이 is looking at), for the live screen. */
+        val photo: ByteArray? = null,
     ) {
         /** The shared home screen's own type, filled by name (the two are the same shape). */
         fun toUi(): com.fersaiyan.cyanbridge.shared.ui.grum.GrumEyeUi =
@@ -129,6 +131,7 @@ object GrumEye {
                 mode = mode,
                 turns = turns,
                 canSaveWrong = canSaveWrong,
+                photo = photo,
             )
     }
 
@@ -946,6 +949,7 @@ object GrumEye {
         val small = shrink(photo.jpeg)
         if (small.size > MAX_IMAGE_BYTES) throw IllegalStateException("사진이 너무 커요")
         runCatching { eyeCacheDir(context).resolve("eye_${System.currentTimeMillis()}.jpg").writeBytes(small) }
+        _state.value = _state.value.copy(photo = small)
         small
     }
 
