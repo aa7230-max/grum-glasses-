@@ -946,8 +946,8 @@ object GrumEye {
         if (runCatching { DeviceProfileStore.selectedClass(context) }.getOrNull() != DeviceClass.HEY_CYAN) {
             return "지금 안경에서는 사진을 가져올 수 없어요."
         }
+        if (GrumAiMode.choice(context) != GrumAiChoice.GRUM) return "눈으로 보기는 AI를 '구름이'로 골라야 해요. (제미나이는 아직 눈으로 못 봐요)"
         if (endpoint(context) == null) return "구름 서버 열쇠가 없어요 · 구름 서버 설정에서 한 번 넣어 주세요."
-        if (GrumAiMode.choice(context) != GrumAiChoice.GRUM) return "AI를 '구름이'로 고르면 눈으로 봐요."
         return null
     }
 

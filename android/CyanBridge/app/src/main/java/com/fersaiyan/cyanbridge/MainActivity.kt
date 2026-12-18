@@ -1037,8 +1037,15 @@ class MainActivity : AppCompatActivity() {
 
     /** 구름 안경: bring the glasses' photos/videos to the album. [userAsked] = the camera tab's button. */
     private fun startGrumMediaImport(userAsked: Boolean) {
-        if (!isHeyCyanSelected()) return
-        if (mediaSync.downloadInProgress || mediaSync.downloadAttemptJob?.isActive == true) return
+        Log.i("GrumAutoImport", "import start asked=$userAsked heyCyan=${isHeyCyanSelected()} busy=${mediaSync.downloadInProgress}")
+        if (!isHeyCyanSelected()) {
+            if (userAsked) Toast.makeText(this, "구름 안경이 선택돼 있지 않아요", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (mediaSync.downloadInProgress || mediaSync.downloadAttemptJob?.isActive == true) {
+            if (userAsked) Toast.makeText(this, "이미 가져오는 중이에요", Toast.LENGTH_SHORT).show()
+            return
+        }
         val transportReady = hasBluetooth(this) &&
             com.fersaiyan.cyanbridge.ui.hasWifiP2pPermission(this)
         if (!transportReady) {
