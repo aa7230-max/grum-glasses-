@@ -879,7 +879,12 @@ class MainActivity : AppCompatActivity() {
         grumEyeState = com.fersaiyan.cyanbridge.grum.GrumEye.state.value
         com.fersaiyan.cyanbridge.grum.GrumEye.refresh(this)
         grumLinkScope.launch {
-            com.fersaiyan.cyanbridge.grum.GrumEye.state.collect { state -> grumEyeState = state }
+            com.fersaiyan.cyanbridge.grum.GrumEye.state.collect { state ->
+                grumEyeState = state
+                // 구름이랑 라이브: a talk started from anywhere (the home button, "헤이 구름", 계속 보며 대화)
+                // opens the full-screen live view at once.
+                if (state.conversation && !grumLiveFullscreen) grumLiveFullscreen = true
+            }
         }
         com.fersaiyan.cyanbridge.grum.GrumAudio.init(this)
         grumAudioState = com.fersaiyan.cyanbridge.grum.GrumAudio.state.value

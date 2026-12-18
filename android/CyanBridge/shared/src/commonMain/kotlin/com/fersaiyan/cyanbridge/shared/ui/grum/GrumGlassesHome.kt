@@ -725,7 +725,7 @@ private fun LiveButton(connected: Boolean, grumLiveReady: Boolean, aiChoice: Gru
                 when {
                     !connected -> "안경을 먼저 연결해 주세요"
                     aiChoice == GrumAiChoice.GRUM && grumLiveReady -> "말하고, 보여 주고, 같이 찾아봐요"
-                    aiChoice == GrumAiChoice.GRUM -> "구름 서버 열쇠가 없어 기본 Gemini로 연결돼요"
+                    aiChoice == GrumAiChoice.GRUM -> "구름 서버 열쇠를 먼저 넣어 주세요"
                     else -> "제미나이와 바로 말해요"
                 },
                 style = MaterialTheme.typography.bodyMedium,
