@@ -57,6 +57,7 @@ fun GrumLiveScreen(
     modifier: Modifier = Modifier,
     /** "지금 보기": take a fresh photo and let 구름이 look at it (the talk goes on). */
     onLook: () -> Unit = {},
+    onLiveToggle: () -> Unit = {},
     /** Draws the JPEG bytes (platform decoder); null keeps the screen without a preview. */
     photoImage: (@Composable (ByteArray, Modifier) -> Unit)? = null,
     /** The glasses' live video, drawn instead of the last photo while it runs; null when there is none. */
@@ -157,6 +158,10 @@ fun GrumLiveScreen(
             }
 
             if (eye.conversation) {
+                OutlinedButton(
+                    onClick = onLiveToggle,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                ) { Text(if (liveStatus.isBlank()) "안경 영상 켜기 (실험)" else "안경 영상 끄기") }
                 OutlinedButton(
                     onClick = onLook,
                     enabled = !eye.busy,

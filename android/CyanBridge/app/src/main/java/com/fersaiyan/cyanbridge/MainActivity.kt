@@ -1227,6 +1227,10 @@ class MainActivity : AppCompatActivity() {
                     grumLiveFullscreen = false
                 },
                 onLook = { com.fersaiyan.cyanbridge.grum.GrumEye.lookNow(this) },
+                onLiveToggle = {
+                    if (liveStatus.isBlank()) com.fersaiyan.cyanbridge.grum.GrumLiveVideo.start(this@MainActivity)
+                    else com.fersaiyan.cyanbridge.grum.GrumLiveVideo.stop()
+                },
                 onClose = {
                     if (grumEyeState.conversation) com.fersaiyan.cyanbridge.grum.GrumEye.stopConversation(this)
                     grumLiveFullscreen = false

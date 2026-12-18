@@ -88,6 +88,14 @@ object GrumLiveVideo {
         _status.value = ""
     }
 
+    /** Stops the video and waits until the glasses' session is free again (a photo needs it). */
+    suspend fun stopAndJoin() {
+        val j = job
+        job = null
+        _status.value = ""
+        j?.cancelAndJoin()
+    }
+
     private fun onFrame(bitmap: Bitmap) {
         val now = System.currentTimeMillis()
         if (now - lastShownAt < SHOW_EVERY_MS) {

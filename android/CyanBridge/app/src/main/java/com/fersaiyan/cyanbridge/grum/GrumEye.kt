@@ -975,6 +975,8 @@ object GrumEye {
             Log.i(TAG, "using the live video frame (${live.size}B)")
             return live
         }
+        // Video that has not delivered a frame still holds the glasses' session: let go before a photo.
+        GrumLiveVideo.stopAndJoin()
         return captureStill(context, sharp)
     }
 
