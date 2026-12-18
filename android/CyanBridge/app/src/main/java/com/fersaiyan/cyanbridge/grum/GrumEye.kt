@@ -37,6 +37,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -158,6 +159,8 @@ object GrumEye {
     /** Lets a button end the current microphone wait with a made-up line (see [lookNow]). */
     @Volatile
     private var wakeListen: ((Heard) -> Unit)? = null
+    private var earlyShot: kotlinx.coroutines.Deferred<ByteArray>? = null
+    private lateinit var appContext: Context
 
     /** Asked to stop (button) while a turn is in flight. */
     @Volatile
@@ -205,6 +208,7 @@ object GrumEye {
     /** 연속 대화 시작: look once, answer, then keep listening for follow-ups ("계속 보면서 대화"). */
     fun startConversation(context: Context, problem: Boolean = false, look: Boolean = true) {
         val app = context.applicationContext
+        appContext = app
         if (job?.isActive == true) {
             Toast.makeText(app, "아직 구름이가 보고 있어요", Toast.LENGTH_SHORT).show()
             return
@@ -251,6 +255,7 @@ object GrumEye {
                 )
             } finally {
                 conversationActive = false
+                earlyShot?.cancel(); earlyShot = null
                 destroyRecognizer()
                 if (musicWasOn) resumeMusic(app)
                 _state.value = _state.value.copy(
@@ -428,7 +433,9 @@ object GrumEye {
                 if (needFrame) {
                     stage("안경으로 사진 찍는 중…")
                     try {
-                        jpeg = capture(context, sharp = problemMode)
+                        val early = earlyShot
+                        earlyShot = null
+                        jpeg = early?.await() ?: capture(context, sharp = problemMode)
                     } catch (e: Exception) {
                         if (jpeg == null) throw e
                         Log.w(TAG, "capture failed, going on without a new frame: ${e.message}")
@@ -512,6 +519,7 @@ object GrumEye {
 
             // 4) a look was asked for ("이거 보여?", "다시 봐줘", "이 문제 풀어줘") → fresh frame; otherwise just talk
             val look = GrumEyeScript.wantsLook(text) || GrumEyeScript.wantsLookAgain(text)
+            if (!look) { earlyShot?.cancel(); earlyShot = null }
             if (look) {
                 needFrame = true
                 problemMode = problemMode || GrumEyeScript.wantsSolve(text)
@@ -551,9 +559,9 @@ object GrumEye {
         putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_WEB_SEARCH)
         putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ko-KR")
         putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
-        putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
-        putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1100L)
-        putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 800L)
+        putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+        putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 900L)
+        putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 600L)
     }
 
     /** One microphone window; resumes with what was heard, a silence, or an error. Runs on the main thread. */
@@ -587,7 +595,17 @@ object GrumEye {
                 override fun onRmsChanged(rmsdB: Float) {}
                 override fun onBufferReceived(buffer: ByteArray?) {}
                 override fun onEndOfSpeech() {}
-                override fun onPartialResults(partialResults: Bundle?) {}
+                override fun onPartialResults(partialResults: Bundle?) {
+                    // "이거 보여?" is heard before the sentence ends: the photo is taken while she is still finishing it.
+                    val part = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+                    if (earlyShot == null && conversationActive && part.isNotBlank() &&
+                        (GrumEyeScript.wantsLook(part) || GrumEyeScript.wantsLookAgain(part))
+                    ) {
+                        val sharp = GrumEyeScript.wantsSolve(part)
+                        earlyShot = scope.async { capture(appContext, sharp) }
+                        Log.i(TAG, "photo started while still listening")
+                    }
+                }
                 override fun onEvent(eventType: Int, params: Bundle?) {}
 
                 override fun onError(error: Int) {
