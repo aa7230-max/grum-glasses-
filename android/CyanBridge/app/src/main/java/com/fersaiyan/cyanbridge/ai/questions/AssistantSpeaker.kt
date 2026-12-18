@@ -60,6 +60,11 @@ class AssistantSpeaker(context: Context) {
         tts = null
     }
 
+    /** Stops the sentence playing right now (the talk or quiz was ended by the owner). */
+    fun stopSpeaking() {
+        tts?.stop()
+    }
+
     private fun onEngineInit(engine: TtsSpeaker, ok: Boolean) {
         Log.i("ImageQuestionAudio", "TTS initialization ready=$ok")
         if (ok) engine.setLanguage(Locale.getDefault())

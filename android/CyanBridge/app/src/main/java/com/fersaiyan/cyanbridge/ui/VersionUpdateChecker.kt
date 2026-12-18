@@ -57,7 +57,12 @@ object VersionUpdateChecker {
     private const val CHECK_INTERVAL_HOURS = 6
     private const val PLAY_STORE_FALLBACK_URL = "https://play.google.com/store/apps/details?id=com.fersaiyan.cyanbridge"
 
+    /** 구름 안경: CyanBridge 원본 앱의 GitHub/PlayStore 업데이트 팝업(2.6.1 안내 등)은 쓰지 않는다. */
+    private const val ORIGINAL_UPDATE_CHECK_ENABLED = false
+
     fun checkForUpdates(context: Context) {
+        // 구름 안경의 새 빌드는 구름 서버 설정 화면의 '업데이트 확인'이 맡는다.
+        if (!ORIGINAL_UPDATE_CHECK_ENABLED) return
         val lastCheck = AppPrefs.VersionCheck.lastCheckTime[context]
         val currentTime = System.currentTimeMillis()
         val hoursSinceLastCheck = (currentTime - lastCheck) / (1000 * 60 * 60)

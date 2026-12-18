@@ -256,6 +256,11 @@ object GrumEye {
         stopRequested = true
         conversationActive = false
         cancelListening()
+        // Stop what she is saying right now — the talk ends at once, together with her voice.
+        runCatching { voicePlayer?.stop() }
+        runCatching { voicePlayer?.release() }
+        voicePlayer = null
+        runCatching { eyeSpeaker?.stopSpeaking() }
         scope.launch {
             _state.value = _state.value.copy(listening = false, stage = "그만 들을게요.")
         }
@@ -377,12 +382,20 @@ object GrumEye {
         var first = true
 
         while (conversationActive && !stopRequested) {
-            // 1) a fresh frame when there is none, at the start, or when the last one is getting old
+            // 1) a fresh frame when there is none, at the start, or when the last one is getting old.
+            //    If the new shot cannot be transferred, the last good frame carries the talk on.
             val now = System.currentTimeMillis()
             if (jpeg == null || first || GrumEyeScript.shouldRecapture(null, now - frameAt)) {
                 stage("안경으로 사진 찍는 중…")
-                jpeg = capture(context)
-                frameAt = System.currentTimeMillis()
+                try {
+                    jpeg = capture(context)
+                    frameAt = System.currentTimeMillis()
+                } catch (e: Exception) {
+                    if (jpeg == null) throw e
+                    Log.w(TAG, "recapture failed, using the last frame: ${e.message}")
+                    _state.value = _state.value.copy(stage = "새 사진 대신 방금 본 화면으로 이어가요…")
+                    try { delay(400) } catch (c: kotlinx.coroutines.CancellationException) { throw c }
+                }
             }
             val frame = jpeg ?: break
 
@@ -463,8 +476,14 @@ object GrumEye {
             val relook = GrumEyeScript.wantsLookAgain(text)
             if (relook || age >= GrumEyeScript.FRAME_MAX_AGE_MS) {
                 stage("다시 보는 중…")
-                jpeg = capture(context)
-                frameAt = System.currentTimeMillis()
+                try {
+                    jpeg = capture(context)
+                    frameAt = System.currentTimeMillis()
+                } catch (e: Exception) {
+                    if (jpeg == null) throw e
+                    Log.w(TAG, "relook failed, using the last frame: ${e.message}")
+                    _state.value = _state.value.copy(stage = "새 사진 대신 방금 본 화면으로 이어가요…")
+                }
                 pendingQuestion = when {
                     problemMode -> GrumEyeScript.problem(text)
                     relook -> GrumEyeScript.question(text)
@@ -670,6 +689,7 @@ object GrumEye {
                 }
                 val source = res.body?.source() ?: return@withContext null
                 while (true) {
+                    if (stopRequested) break
                     val line = source.readUtf8Line() ?: break
                     if (!line.startsWith("data:")) continue
                     val json = runCatching { JSONObject(line.substring(5).trim()) }.getOrNull() ?: continue
@@ -863,7 +883,14 @@ object GrumEye {
                 voicePlayer = player
                 player.prepare()
                 player.start()
-                latch.await(30, TimeUnit.SECONDS)
+                var waited = 0L
+                while (waited < 30_000L) {
+                    if (latch.await(100, TimeUnit.MILLISECONDS)) break
+                    // The talk was stopped while this piece was playing: drop it at once.
+                    if (voicePlayer !== player || stopRequested) break
+                    waited += 100
+                }
+                runCatching { player.release() }
                 runCatching { file.delete() }
                 if (voicePlayer === player) voicePlayer = null
                 true
@@ -956,7 +983,17 @@ object GrumEye {
 
     private fun failureLine(e: Exception): String = when (e) {
         is HeyCyanPhotoReadyTimeoutException -> "안경이 사진을 보내지 않았어요. 연결을 확인하고 다시 해 주세요."
-        is IllegalStateException -> e.message ?: "다시 해 주세요."
+        is IllegalStateException -> when {
+            e.message?.contains("thumbnail", ignoreCase = true) == true ||
+                e.message?.contains("Photo command", ignoreCase = true) == true ||
+                e.message?.contains("Glasses are not connected", ignoreCase = true) == true ->
+                "안경 사진을 다 받지 못했어요. 잠시 뒤 다시 해 주세요."
+            e.message?.contains("busy", ignoreCase = true) == true ->
+                "안경이 다른 작업 중이에요. 잠시 뒤 다시 해 주세요."
+            e.message?.contains("구름 서버", ignoreCase = true) == true || e.message?.contains("열쇠", ignoreCase = true) == true ->
+                e.message ?: "구름 서버 설정을 확인해 주세요."
+            else -> "안경 사진을 받지 못했어요. 잠시 뒤 다시 해 주세요."
+        }
         else -> "잠시 뒤 다시 해 주세요."
     }
 

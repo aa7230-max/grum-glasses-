@@ -108,7 +108,7 @@ object GrumQuickScan {
             stopScan(app)
             if (found == null) {
                 _progress.value = Progress(
-                    note = "안경을 찾지 못했어요. 안경 전원과 표시등을 확인하고, HeyCyan 앱을 끈 뒤 다시 눌러 주세요.",
+                    note = "안경을 찾지 못했어요. 안경 전원과 표시등을 확인하고, 다른 안경 앱이 켜져 있으면 끄고 다시 눌러 주세요.",
                 )
                 return@launch
             }
@@ -154,7 +154,7 @@ object GrumQuickScan {
         } else {
             Progress(
                 deviceName = name,
-                note = "안경에 붙지 못했어요. HeyCyan 앱을 종료하고 다시 시도해 주세요.",
+                note = "안경에 붙지 못했어요. 안경 전원을 껐다 켜고 다시 시도해 주세요.",
             )
         }
     }

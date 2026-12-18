@@ -203,6 +203,8 @@ object GrumWake {
 
     /** Who answers, and what happens next: a beep, 구름이's "응, 구름아", then the eye's continuous talk. */
     private fun answerTheCall(app: Context) {
+        // The wake listener lets go of the microphone at once so the talk can open it without waiting.
+        runCatching { recognizer?.cancel() }
         runCatching {
             val tone = ToneGenerator(AudioManager.STREAM_MUSIC, 80)
             tone.startTone(ToneGenerator.TONE_PROP_BEEP, 160)
@@ -212,12 +214,13 @@ object GrumWake {
             }
         }.onFailure { Log.w(TAG, "tone failed: ${it.javaClass.simpleName}") }
         scope.launch {
-            delay(180)
+            if (GrumEye.isTalking()) return@launch
             val sp = speaker ?: AssistantSpeaker(app).also { speaker = it }
             runCatching { sp.awaitStarted() }
             runCatching { sp.speakVision(GrumEyeScript.WAKE_CUE) }
                 .onFailure { Log.w(TAG, "cue failed: ${it.javaClass.simpleName}") }
-            delay(1_400)
+            // Start the look right away: the photo takes a moment, so her cue and the camera run together.
+            delay(450)
             // She looks, answers, and keeps listening — the same continuous talk as the home button.
             GrumEye.startConversation(app)
         }

@@ -1,11 +1,13 @@
 package com.fersaiyan.cyanbridge.glasses
 
+import android.util.Log
 import com.oudmon.ble.base.bluetooth.BleOperateManager
 import com.oudmon.ble.base.communication.LargeDataHandler
 import com.oudmon.ble.base.communication.bigData.resp.GlassesDeviceNotifyListener
 import com.oudmon.ble.base.communication.bigData.resp.GlassesDeviceNotifyRsp
 import com.fersaiyan.cyanbridge.shared.devices.DeviceClass
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
@@ -49,17 +51,23 @@ internal class HeyCyanCaptureOwner(
     private val unlisten: () -> Unit = { LargeDataHandler.getInstance().removeOutDeviceListener(7_104) },
     private val receive: (suspend (Long) -> ByteArray)? = null,
     private val photoReadyTimeoutMs: Long = 5_000,
+    /** Pause between thumbnail retries; grows with each attempt. */
+    private val retryDelayMs: Long = 450,
+    /** How many times one capture asks for the thumbnail again (the last tries a fresh shutter). */
+    private val maxThumbnailAttempts: Int = 3,
+    /** Extra settle added to every retry so a busy BLE link can finish its last packet. */
+    private val settleStepMs: Long = 300,
 ) {
     private val active = AtomicBoolean(false)
     fun isActive(): Boolean = active.get()
 
     suspend fun capture(quality: Int, settleMs: Long, shutter: Boolean): HeyCyanPhotoCapture.Photo =
         withPermit { permit ->
-            val ready = CompletableDeferred<Long>()
+            val ready = java.util.concurrent.atomic.AtomicReference(CompletableDeferred<Long>())
             val started = System.currentTimeMillis()
             try {
                 require(quality in 0..5)
-                listen { ready.complete(it) }
+                listen { ready.get()?.complete(it) }
                 check(GlassesSessionCoordinator.isBackgroundCommandActive(permit))
                 if (receive == null) com.fersaiyan.cyanbridge.devices.heycyan.HeyCyanLinkTuning.beforePhoto()
                 configure(quality)
@@ -68,17 +76,54 @@ internal class HeyCyanCaptureOwner(
                     check(GlassesSessionCoordinator.isBackgroundCommandActive(permit))
                     trigger()
                 }
-                val readyAt = withTimeoutOrNull(photoReadyTimeoutMs) { ready.await() }
+                var readyAt = withTimeoutOrNull(photoReadyTimeoutMs) { ready.get().await() }
                     ?: throw HeyCyanPhotoReadyTimeoutException()
                 check(GlassesSessionCoordinator.isBackgroundCommandActive(permit))
-                HeyCyanPhotoCapture.Photo(receiveThumbnail(settleMs, permit), started, readyAt)
+                var lastError: Exception? = null
+                for (attempt in 0 until maxThumbnailAttempts.coerceAtLeast(1)) {
+                    if (attempt > 0) {
+                        Log.w(TAG, "thumbnail retry $attempt/${maxThumbnailAttempts - 1} after ${lastError?.message}")
+                        delay(retryDelayMs * attempt)
+                        check(GlassesSessionCoordinator.isBackgroundCommandActive(permit))
+                        if (shutter) {
+                            // The glasses may have closed the thumbnail session of this shot: take the next
+                            // photo and use that frame instead of failing the whole look.
+                            val next = CompletableDeferred<Long>()
+                            ready.set(next)
+                            delay(250)
+                            check(GlassesSessionCoordinator.isBackgroundCommandActive(permit))
+                            trigger()
+                            withTimeoutOrNull(photoReadyTimeoutMs) { next.await() }?.let { readyAt = it }
+                        }
+                    }
+                    try {
+                        val jpeg = receiveThumbnail(settleMs + attempt * settleStepMs, permit)
+                        return@withPermit HeyCyanPhotoCapture.Photo(jpeg, started, readyAt)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        lastError = e
+                    }
+                }
+                throw lastError ?: IllegalStateException("Glasses thumbnail transfer failed")
             } finally {
                 unlisten()
             }
         }
 
     suspend fun receiveHardwarePhoto(): ByteArray = withPermit { permit ->
-        receiveThumbnail(250, permit)
+        var lastError: Exception? = null
+        for (attempt in 0 until 2) {
+            if (attempt > 0) delay(retryDelayMs)
+            try {
+                return@withPermit receiveThumbnail(250 + attempt * settleStepMs, permit)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                lastError = e
+            }
+        }
+        throw lastError ?: IllegalStateException("Glasses thumbnail transfer failed")
     }
 
     private suspend fun receiveThumbnail(settleMs: Long, permit: BackgroundGlassesCommandPermit): ByteArray =
@@ -100,5 +145,9 @@ internal class HeyCyanCaptureOwner(
                 if (claimed) active.set(false)
             }
         }
+    }
+
+    private companion object {
+        const val TAG = "HeyCyanPhoto"
     }
 }

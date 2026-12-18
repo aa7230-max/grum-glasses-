@@ -73,6 +73,18 @@ class HeyCyanCaptureOwnerTest {
         assertArrayEquals(byteArrayOf(9), owner.capture(3, 0, false).jpeg)
     }
 
+    @Test fun `thumbnail failure retries and succeeds without failing the look`() = runTest {
+        var calls = 0
+        val owner = HeyCyanCaptureOwner({ true }, {}, {}, { it(1) }, {}, {
+            calls++
+            if (calls == 1) error("Glasses thumbnail transfer stalled or returned an invalid image") else byteArrayOf(3)
+        }, retryDelayMs = 1)
+        val photo = owner.capture(3, 0, false)
+        assertArrayEquals(byteArrayOf(3), photo.jpeg)
+        assertEquals(2, calls)
+        assertTrue(GlassesSessionCoordinator.canRunBackgroundCommand())
+    }
+
     @Test fun `cancelled capture releases notification owner and command permit`() = runTest {
         var removed = false
         val owner = HeyCyanCaptureOwner({ true }, {}, {}, {}, { removed = true }, { byteArrayOf(1) })

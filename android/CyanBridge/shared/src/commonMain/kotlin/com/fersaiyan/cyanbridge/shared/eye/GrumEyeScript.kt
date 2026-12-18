@@ -89,7 +89,7 @@ object GrumEyeScript {
     }
 
     /** A frame older than this (ms) is replaced by a fresh one before a follow-up is answered. */
-    const val FRAME_MAX_AGE_MS: Long = 15_000L
+    const val FRAME_MAX_AGE_MS: Long = 8_000L
 
     /** Whether a follow-up should re-shoot: the owner asked to look again, or the last frame is getting old. */
     fun shouldRecapture(said: String?, frameAgeMs: Long): Boolean =
@@ -121,6 +121,19 @@ object GrumEyeScript {
 
     /** What 구름이 answers the moment she is called. */
     const val WAKE_CUE: String = "응, 구름아. 뭐 보고 싶어?"
+
+    // ---- "멈춰 / 그만 / 정지 / 끝 / 스톱" — the owner stops the quiz or the talk by voice -------------
+
+    /** Words that end a spoken quiz or talk at once ("멈춰", "그만", "정지", "끝", "스톱" …). */
+    private val STOP_PHRASE = Regex("(멈춰|멈춤|그만|정지|중지|중단|스톱|종료|꺼줘|꺼라|stop)")
+
+    /** True when what was heard asks to stop the quiz right now. */
+    fun isStopCommand(heard: String?): Boolean {
+        val t = normalize(heard)
+        if (t.isEmpty()) return false
+        if (STOP_PHRASE.containsMatchIn(t)) return true
+        return t == "끝" || t == "끝내" || t == "끝내줘" || t == "꺼" || t == "그만둬"
+    }
 
     // ---- single answer cards (단답카드) voice guide ---------------------------------------------------------
 
