@@ -120,7 +120,8 @@ object GrumAudio {
 
     private fun ensureEffects(am: AudioManager) {
         if (equalizer != null || virtualizer != null || bassBoost != null) return
-        val session = runCatching { am.audioSessionId }.getOrDefault(0)
+        // Audio session 0 = the output mix, so the effect colours every player (music, 구름이 voice, TTS).
+        val session = 0
         var err: String? = null
 
         runCatching { Equalizer(0, session) }
