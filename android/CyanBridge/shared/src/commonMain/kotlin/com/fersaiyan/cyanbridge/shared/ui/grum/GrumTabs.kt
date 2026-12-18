@@ -517,7 +517,7 @@ fun GrumAudioTab(audio: GrumAudioUi, actions: GrumActions) {
             for (i in 0 until 5) {
                 val value = audio.bands.getOrElse(i) { 50 }
                 val level = value - 50
-                Row(verticalAlignment = Alignment.CenterVertically, verticalArrangement = Arrangement.Center) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         labels.getOrElse(i) { "${i + 1}" } + "Hz",
                         style = MaterialTheme.typography.labelMedium,
