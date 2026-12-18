@@ -98,9 +98,7 @@ object GrumAudio {
         )
         ensureEffects(am)
         applyAll()
-        _state.value = _state.value.copy(
-            status = if (dynamics != null) "소리 처리 켜짐 (±15dB). 바꾼 뒤 '소리 들어보기'로 바로 들어 보세요." else "이 폰은 소리 전체에는 처리를 못 걸어요. '소리 들어보기'에서만 들려요. 볼륨은 그대로 써요.",
-        )
+        refreshStatus()
     }
 
     private fun loadSaved(context: Context) {
@@ -232,66 +230,51 @@ object GrumAudio {
         le?.let { l -> l.setTargetGain((peak * 0.5f * 100f).toInt().coerceIn(0, 1500)); l.enabled = peak > 0f }
     }
 
-    /**
-     * 들어보기: a short low–mid–high tone played on the app's own audio session with the current settings,
-     * so a change is heard at once (effects on the shared output mix are not honoured by every phone).
-     */
-    fun preview() {
-        val s = _state.value
-        previewJob?.interrupt()
-        previewJob = Thread {
-            var track: android.media.AudioTrack? = null
-            var dp: DynamicsProcessing? = null
-            var le: LoudnessEnhancer? = null
-            try {
-                val rate = 44100
-                val seg = rate / 2
-                val pcm = ShortArray(seg * 3)
-                val freqs = doubleArrayOf(90.0, 1000.0, 6000.0)
-                for (k in 0 until 3) for (n in 0 until seg) {
-                    val fade = minOf(1.0, minOf(n, seg - n) / 800.0)
-                    pcm[k * seg + n] = (Math.sin(2 * Math.PI * freqs[k] * n / rate) * 9000 * fade).toInt().toShort()
-                }
-                track = android.media.AudioTrack.Builder()
-                    .setAudioAttributes(
-                        android.media.AudioAttributes.Builder()
-                            .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
-                            .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC).build(),
-                    )
-                    .setAudioFormat(
-                        android.media.AudioFormat.Builder().setEncoding(android.media.AudioFormat.ENCODING_PCM_16BIT)
-                            .setSampleRate(rate).setChannelMask(android.media.AudioFormat.CHANNEL_OUT_MONO).build(),
-                    )
-                    .setBufferSizeInBytes(pcm.size * 2)
-                    .setTransferMode(android.media.AudioTrack.MODE_STATIC)
-                    .build()
-                track.write(pcm, 0, pcm.size)
-                dp = runCatching { buildDynamicsFor(track.audioSessionId) }.getOrNull()
-                le = runCatching { LoudnessEnhancer(track.audioSessionId) }.getOrNull()
-                dp?.let { applyDynamics(it, le, s) }
-                track.play()
-                Thread.sleep(1700)
-            } catch (e: InterruptedException) {
-                // a newer preview replaced this one
-            } catch (e: Exception) {
-                Log.w(TAG, "preview failed: ${e.javaClass.simpleName}")
-            } finally {
-                runCatching { track?.stop() }
-                runCatching { track?.release() }
-                runCatching { dp?.release() }
-                runCatching { le?.release() }
-            }
-        }.also { it.isDaemon = true; it.start() }
+    private class SessionFx(val dp: DynamicsProcessing?, val le: LoudnessEnhancer?)
+
+    private val sessionFx = java.util.concurrent.ConcurrentHashMap<Int, SessionFx>()
+    private val sessionPkgs = java.util.concurrent.ConcurrentHashMap<Int, String>()
+
+    /** A music app opened an audio session (it announced it): put the equalizer on that very player. */
+    fun attachSession(session: Int, pkg: String?) {
+        if (session <= 0) return
+        detachSession(session)
+        val dp = runCatching { buildDynamicsFor(session) }
+            .onFailure { Log.w(TAG, "session $session dynamics failed: ${it.javaClass.simpleName}") }.getOrNull()
+        val le = runCatching { LoudnessEnhancer(session) }.getOrNull()
+        if (dp == null && le == null) return
+        sessionFx[session] = SessionFx(dp, le)
+        pkg?.let { sessionPkgs[session] = it }
+        runCatching { dp?.let { applyDynamics(it, le, _state.value) } }
+        Log.i(TAG, "attached to session $session ($pkg)")
+        refreshStatus()
     }
 
-    @Volatile
-    private var previewJob: Thread? = null
+    fun detachSession(session: Int) {
+        val fx = sessionFx.remove(session) ?: return
+        sessionPkgs.remove(session)
+        runCatching { fx.dp?.release() }
+        runCatching { fx.le?.release() }
+        refreshStatus()
+    }
+
+    private fun refreshStatus() {
+        val apps = sessionPkgs.values.toSet()
+        _state.value = _state.value.copy(
+            status = when {
+                apps.isNotEmpty() -> "지금 적용 중: ${apps.joinToString(", ") { it.substringAfterLast('.') }} (바꾸면 바로 반영돼요)"
+                dynamics != null -> "소리 처리는 켜졌지만 아직 음악 앱을 못 찾았어요. 음악을 껐다 다시 재생해 보세요."
+                else -> "이 폰은 소리 처리를 열지 못했어요. 볼륨만 써요."
+            },
+        )
+    }
 
     /** Pushes the current state into the audio effects. */
     private fun applyAll() {
         val s = _state.value
         runCatching { dynamics?.let { applyDynamics(it, loudness, s) } }
             .onFailure { Log.w(TAG, "dynamics apply failed: ${it.javaClass.simpleName}") }
+        sessionFx.values.forEach { fx -> runCatching { fx.dp?.let { applyDynamics(it, fx.le, s) } } }
 
         runCatching {
             val eq = equalizer ?: return@runCatching

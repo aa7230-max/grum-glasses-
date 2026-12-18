@@ -129,7 +129,7 @@ object GrumWake {
     }
 
     private fun intent(): Intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-        putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+        putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_WEB_SEARCH)
         putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ko-KR")
         putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
         putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
@@ -220,11 +220,8 @@ object GrumWake {
         }.onFailure { Log.w(TAG, "tone failed: ${it.javaClass.simpleName}") }
         scope.launch {
             if (GrumEye.isTalking()) return@launch
-            val sp = speaker ?: AssistantSpeaker(app).also { speaker = it }
-            runCatching { sp.awaitStarted() }
-            runCatching { sp.speakVision(GrumEyeScript.WAKE_CUE) }
-                .onFailure { Log.w(TAG, "cue failed: ${it.javaClass.simpleName}") }
-            delay(450)
+            // No spoken cue: the beep says "I hear you", and the microphone opens at once so nothing is missed or delayed.
+            delay(180)
             // Voice only: she listens and talks; the camera opens when asked ("이거 보여?") or by the button.
             GrumEye.startConversation(app, look = false)
         }

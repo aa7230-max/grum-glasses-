@@ -132,7 +132,7 @@ object GrumEyeScript {
 
     // ---- "헤이 구름" wake word ---------------------------------------------------------------------------------
 
-    private val WAKE_KEYS = listOf("헤이구름", "헤이그룸", "헤이쿠름", "하이구름", "구름아", "구름야", "안녕구름", "hey구름")
+    private val WAKE_KEYS = listOf("헤이구름", "헤이그룸", "헤이쿠름", "하이구름", "구름아", "구름야", "안녕구름", "hey구름", "해이구름", "에이구름", "헤이그름", "헤이쿨름", "헤이구르미", "헤이구름이")
 
     /** True when what was heard carries the owner's call ("헤이 구름", "구름아"). */
     fun isWakeWord(heard: String?): Boolean {

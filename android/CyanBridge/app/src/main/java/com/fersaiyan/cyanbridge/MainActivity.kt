@@ -1172,7 +1172,6 @@ class MainActivity : AppCompatActivity() {
             onAudioBand = { i, v -> com.fersaiyan.cyanbridge.grum.GrumAudio.setBand(this, i, v) },
             onAudioSpace = { v -> com.fersaiyan.cyanbridge.grum.GrumAudio.setSpace(this, v) },
             onAudioBass = { v -> com.fersaiyan.cyanbridge.grum.GrumAudio.setBass(this, v) },
-            onAudioPreview = { com.fersaiyan.cyanbridge.grum.GrumAudio.preview() },
             onMemoAdd = { kind, text -> com.fersaiyan.cyanbridge.grum.GrumMemo.add(this, kind, text) },
             onChatSend = { text -> com.fersaiyan.cyanbridge.grum.GrumChat.send(this, text) },
             onChatClear = { com.fersaiyan.cyanbridge.grum.GrumChat.clear(this) },

@@ -31,6 +31,7 @@ import androidx.compose.material.icons.outlined.Image as ImageIcon
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Share
+import androidx.compose.foundation.layout.Row
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.TextButton
@@ -90,78 +91,26 @@ fun SyncedMediaGalleryScreen(
         )
     }
 
-    if (selectedItems.isNotEmpty()) {
-        ModalBottomSheet(
-            onDismissRequest = { selectedItems = emptySet() },
-            // A scaffold (standard) sheet state skips the hidden state, so dismissing a modal
-            // sheet with it threw "Attempted to animate to hidden" (Play vitals, 2.3.0).
-            sheetState = rememberModalBottomSheetState(),
-            shape = MaterialTheme.shapes.extraLarge,
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-        ) {
-            Column(modifier = Modifier.padding(bottom = 16.dp)) {
-                Text(
-                    text = stringResource(Res.string.media_selected, selectedItems.size),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 24.dp, vertical = 12.dp),
-                    style = MaterialTheme.typography.titleLarge,
-                )
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    shape = MaterialTheme.shapes.extraLarge,
-                ) {
-                    Column(
-                        modifier = Modifier.padding(8.dp),
+    Scaffold(
+        contentWindowInsets = WindowInsets.safeDrawing,
+        bottomBar = {
+            if (selectedItems.isNotEmpty()) {
+                Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, tonalElevation = 3.dp) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
                     ) {
-                        DropdownMenuItem(
-                            text = { Text(stringResource(Res.string.media_share), style = MaterialTheme.typography.bodyLarge) },
-                            onClick = {
-                                onShareItems(selectedItems.toList())
-                                selectedItems = emptySet()
-                            },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Outlined.Share,
-                                    contentDescription = null,
-                                    modifier = Modifier.padding(end = 8.dp),
-                                )
-                            },
-                        )
-                        DropdownMenuItem(
-                            text = { Text(stringResource(Res.string.media_delete), style = MaterialTheme.typography.bodyLarge) },
-                            onClick = {
-                                onDeleteItems(selectedItems.toList())
-                                selectedItems = emptySet()
-                                selectMode = false
-                            },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Outlined.Delete,
-                                    contentDescription = null,
-                                    modifier = Modifier.padding(end = 8.dp),
-                                    tint = MaterialTheme.colorScheme.error,
-                                )
-                            },
-                            trailingIcon = {
-                                Text(
-                                    stringResource(Res.string.media_delete),
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    color = MaterialTheme.colorScheme.error,
-                                )
-                            },
-                        )
+                        TextButton(onClick = { selectedItems = mediaItems.toSet() }) { Text("전체 선택") }
+                        TextButton(onClick = { onShareItems(selectedItems.toList()); selectedItems = emptySet() }) {
+                            Text(stringResource(Res.string.media_share))
+                        }
+                        TextButton(onClick = { onDeleteItems(selectedItems.toList()); selectedItems = emptySet(); selectMode = false }) {
+                            Text("${selectedItems.size}개 삭제", color = MaterialTheme.colorScheme.error)
+                        }
                     }
                 }
             }
-        }
-    }
-
-    Scaffold(
-        contentWindowInsets = WindowInsets.safeDrawing,
+        },
         topBar = {
             TopAppBar(
                 title = {
