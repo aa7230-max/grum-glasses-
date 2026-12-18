@@ -1208,10 +1208,7 @@ class MainActivity : AppCompatActivity() {
     @Composable
     private fun GlassesRoot(appearance: AppearanceSettings) {
         if (grumLiveFullscreen) {
-            // The glasses' live video joins once the first photo look is over (the camera is busy until then).
-            androidx.compose.runtime.LaunchedEffect(grumEyeState.busy) {
-                if (!grumEyeState.busy) com.fersaiyan.cyanbridge.grum.GrumLiveVideo.start(this@MainActivity)
-            }
+            // The live video is not started here: it held the glasses' session and made "이거 보여?" fail with "다른 작업 중" (1.0.19 test).
             androidx.compose.runtime.DisposableEffect(Unit) {
                 onDispose { com.fersaiyan.cyanbridge.grum.GrumLiveVideo.stop() }
             }
