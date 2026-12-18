@@ -138,8 +138,12 @@ object GrumEyeScript {
     fun isWakeWord(heard: String?): Boolean {
         val t = normalize(heard)
         if (t.isEmpty()) return false
-        return WAKE_KEYS.any { t.contains(it) }
+        if (WAKE_KEYS.any { t.contains(it) }) return true
+        // A short call the recognizer spelled differently ("헤이 구룸", "해이 쿠름"): short + a 구름-like sound is a call.
+        return t.length <= 8 && SHORT_CALL.containsMatchIn(t)
     }
+
+    private val SHORT_CALL = Regex("(구름|그름|구룸|쿠름|쿨름|구르미|구릅|꾸름|꾸룸)")
 
     /** What 구름이 answers the moment she is called. */
     const val WAKE_CUE: String = "응, 구름아. 말해 줘."

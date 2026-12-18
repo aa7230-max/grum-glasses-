@@ -165,6 +165,7 @@ object GrumWake {
                     straightErrors = 0
                     val text = heard.text.trim()
                     if (text.isNotEmpty()) _state.value = _state.value.copy(lastHeard = text)
+                    if (text.isNotEmpty()) Log.i(TAG, "heard: $text")
                     if (GrumEyeScript.isWakeWord(text)) {
                         _state.value = _state.value.copy(triggers = _state.value.triggers + 1, message = null)
                         Log.i(TAG, "wake word heard")
