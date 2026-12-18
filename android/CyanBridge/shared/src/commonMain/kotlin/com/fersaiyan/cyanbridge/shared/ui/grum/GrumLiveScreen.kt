@@ -59,6 +59,10 @@ fun GrumLiveScreen(
     onLook: () -> Unit = {},
     /** Draws the JPEG bytes (platform decoder); null keeps the screen without a preview. */
     photoImage: (@Composable (ByteArray, Modifier) -> Unit)? = null,
+    /** The glasses' live video, drawn instead of the last photo while it runs; null when there is none. */
+    liveVideo: (@Composable (Modifier) -> Unit)? = null,
+    /** One line about the live video ("안경 영상 연결 중…"). */
+    liveStatus: String = "",
 ) {
     val connected = link.status == GrumLinkStatus.CONNECTED
     Surface(modifier = modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
@@ -87,11 +91,17 @@ fun GrumLiveScreen(
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     val shot = eye.photo
-                    if (shot != null && photoImage != null) {
+                    if (liveVideo != null) {
+                        Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
+                            liveVideo(Modifier.fillMaxWidth().heightIn(max = 300.dp).padding(4.dp))
+                        }
+                        Text("안경이 지금 보는 화면 (라이브)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                    } else if (shot != null && photoImage != null) {
                         Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
                             photoImage(shot, Modifier.fillMaxWidth().heightIn(max = 260.dp).padding(4.dp))
                         }
                         Text("안경이 방금 찍은 사진", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (liveStatus.isNotBlank()) Text(liveStatus, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     } else Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer) {
                         Box(Modifier.size(140.dp), contentAlignment = Alignment.Center) {
                             Text("☁️", fontSize = 62.sp)

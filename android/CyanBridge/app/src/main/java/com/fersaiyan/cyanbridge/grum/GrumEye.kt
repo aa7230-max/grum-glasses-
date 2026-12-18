@@ -954,7 +954,16 @@ object GrumEye {
     }
 
     /** One fresh frame from the glasses, kept under the app's cache (shrunk for a fast upload, text kept legible). */
-    private suspend fun capture(context: Context, sharp: Boolean = false): ByteArray = withContext(Dispatchers.IO) {
+    private suspend fun capture(context: Context, sharp: Boolean = false): ByteArray {
+        // While the glasses' live video runs, what is on screen is what she sees (the camera is busy streaming).
+        GrumLiveVideo.latestJpeg()?.let { live ->
+            Log.i(TAG, "using the live video frame (${live.size}B)")
+            return live
+        }
+        return captureStill(context, sharp)
+    }
+
+    private suspend fun captureStill(context: Context, sharp: Boolean): ByteArray = withContext(Dispatchers.IO) {
         // Small print (problems, screens) gets the sharpest thumbnail; if the glasses refuse it, the usual one.
         val photo = try {
             GlassesAiPhotoCapture(context).capture(

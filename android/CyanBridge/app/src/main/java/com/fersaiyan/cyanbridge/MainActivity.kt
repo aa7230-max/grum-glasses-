@@ -109,6 +109,7 @@ import com.fersaiyan.cyanbridge.ui.nav.NavRoot
 import com.fersaiyan.cyanbridge.ui.nav.NavScreenHost
 import com.fersaiyan.cyanbridge.ui.nav.NavViewModelStores
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -1207,6 +1208,16 @@ class MainActivity : AppCompatActivity() {
     @Composable
     private fun GlassesRoot(appearance: AppearanceSettings) {
         if (grumLiveFullscreen) {
+            // The glasses' live video joins once the first photo look is over (the camera is busy until then).
+            androidx.compose.runtime.LaunchedEffect(grumEyeState.busy) {
+                if (!grumEyeState.busy) com.fersaiyan.cyanbridge.grum.GrumLiveVideo.start(this@MainActivity)
+            }
+            androidx.compose.runtime.DisposableEffect(Unit) {
+                onDispose { com.fersaiyan.cyanbridge.grum.GrumLiveVideo.stop() }
+            }
+            val liveBitmap by com.fersaiyan.cyanbridge.grum.GrumLiveVideo.frame.collectAsState()
+            val liveStatus by com.fersaiyan.cyanbridge.grum.GrumLiveVideo.status.collectAsState()
+            val liveNow = liveBitmap
             androidx.activity.compose.BackHandler {
                 if (grumEyeState.conversation) com.fersaiyan.cyanbridge.grum.GrumEye.stopConversation(this)
                 grumLiveFullscreen = false
@@ -1223,6 +1234,17 @@ class MainActivity : AppCompatActivity() {
                     if (grumEyeState.conversation) com.fersaiyan.cyanbridge.grum.GrumEye.stopConversation(this)
                     grumLiveFullscreen = false
                 },
+                liveStatus = liveStatus,
+                liveVideo = if (liveNow != null) {
+                    { mod ->
+                        androidx.compose.foundation.Image(
+                            liveNow.asImageBitmap(),
+                            contentDescription = "안경 라이브 화면",
+                            modifier = mod,
+                            contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                        )
+                    }
+                } else null,
                 photoImage = { bytes, mod ->
                     val bmp = androidx.compose.runtime.remember(bytes) {
                         android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()

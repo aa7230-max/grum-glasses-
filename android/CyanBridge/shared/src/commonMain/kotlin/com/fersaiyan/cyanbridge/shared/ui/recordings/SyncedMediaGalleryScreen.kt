@@ -31,7 +31,9 @@ import androidx.compose.material.icons.outlined.Image as ImageIcon
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -74,6 +76,18 @@ fun SyncedMediaGalleryScreen(
     onDeleteItems: (List<SyncedMediaItem>) -> Unit,
 ) {
     var selectedItems by remember { mutableStateOf<Set<SyncedMediaItem>>(emptySet()) }
+    var confirmDeleteAll by remember { mutableStateOf(false) }
+    if (confirmDeleteAll) {
+        AlertDialog(
+            onDismissRequest = { confirmDeleteAll = false },
+            title = { Text("모두 삭제할까요?") },
+            text = { Text("가져온 사진·영상 ${mediaItems.size}개를 폰에서 지워요. 되돌릴 수 없어요.") },
+            confirmButton = {
+                TextButton(onClick = { onDeleteItems(mediaItems.toList()); confirmDeleteAll = false }) { Text("모두 삭제") }
+            },
+            dismissButton = { TextButton(onClick = { confirmDeleteAll = false }) { Text("취소") } },
+        )
+    }
 
     if (selectedItems.isNotEmpty()) {
         ModalBottomSheet(
@@ -171,6 +185,7 @@ fun SyncedMediaGalleryScreen(
                 },
                 actions = {
                     if (selectedItems.isEmpty()) {
+                        if (mediaItems.isNotEmpty()) TextButton(onClick = { confirmDeleteAll = true }) { Text("모두 삭제") }
                         IconButton(onClick = onRefresh) {
                             Icon(
                                 imageVector = Icons.Outlined.Refresh,
