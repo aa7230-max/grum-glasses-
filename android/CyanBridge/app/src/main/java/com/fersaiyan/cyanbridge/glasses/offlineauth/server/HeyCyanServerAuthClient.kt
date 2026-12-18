@@ -38,6 +38,15 @@ import javax.crypto.spec.SecretKeySpec
  * kept only in memory. A build-time account token is optional; without one the chain starts as a
  * token-less guest session.
  *
+ * Which host is used matters: the alternate (region) host `hwapi1.qcwxwire.com/glasses/` has no guest
+ * path — it answers even `getGlassesKey` with `retCode 401 "Not logged in yet or token has expired"`
+ * (verified live 2026-12-18), which used to surface in the app as a bare `server-error:TOKEN_REJECTED`.
+ * A token-less session therefore always talks to [HeyCyanServerAuthConfig.baseUrl], and only a session
+ * with an account token resolves the region host.
+ *
+ * Every step is reported through [logger] (the app wires it to logcat `HeyCyanOfflineAuth`). Tokens are
+ * never logged themselves: only their length and a six-character prefix.
+ *
  * NOTE: the RSA unwrap uses `RSA/ECB/OAEPWithSHA-256AndMGF1Padding`; the MGF1 inner digest is
  * parameterized by [oaepMgf1Digest] (default SHA-1). Change it if a deployment requires SHA-256.
  */
@@ -46,11 +55,21 @@ class HeyCyanServerAuthClient(
     private val globalRegion: Boolean = true,
     private val http: OkHttpClient = OkHttpClient(),
     private val oaepMgf1Digest: String = "SHA-1",
+    /**
+     * Diagnostics sink for the auth chain. The coordinator wires it to logcat; the pure JVM tests leave
+     * it empty ([android.util.Log] is not available outside the app). It never receives token material.
+     */
+    private val logger: (String) -> Unit = {},
 ) : HeyCyanServerAuthApi {
 
-    private val base: String get() = config.baseUrlFor(globalRegion).trimEnd('/') + "/"
+    /**
+     * A provisioned session together with the base URL that issued it. Kept as a pair because the guest
+     * fallback (an account token the server refused) switches to the token-less host mid-flight, and the
+     * signed request must go to the host that issued the credential.
+     */
+    private class Session(val creds: HeyCyanAppCredentials, val baseUrl: String)
 
-    @Volatile private var credentials: HeyCyanAppCredentials? = null
+    @Volatile private var session: Session? = null
 
     override suspend fun fetchTicket(mac: String, challenge: ByteArray): ServerSignedTicket =
         withContext(Dispatchers.IO) { fetch("sdk/ai/device/ticket", mac, challenge, offline = true) }
@@ -67,7 +86,8 @@ class HeyCyanServerAuthClient(
             if (e.reason == HeyCyanServerAuthException.Reason.TOKEN_REJECTED ||
                 e.reason == HeyCyanServerAuthException.Reason.NOT_AUTHORIZED
             ) {
-                credentials = null
+                log("device-auth: dropping the session credential after ${e.reason}")
+                session = null
             }
             throw e
         }
@@ -79,39 +99,51 @@ class HeyCyanServerAuthClient(
         challenge: ByteArray,
         offline: Boolean,
     ): ServerSignedTicket {
-        val creds = ensureCredentials()
+        val current = ensureSession()
+        val creds = current.creds
         val normalizedMac = HeyCyanTicketCache.normalize(mac)
         val bodyJson = JSONObject()
             .put("mac", normalizedMac)
             .put("challenge", HeyCyanSignatureCodec.encodeHex(challenge)) // lowercase hex of the glasses' bytes
             .toString()
         val body = bodyJson.toByteArray(Charsets.UTF_8)
-        val target = "/" + base.toHttpPath() + path
+        val url = current.baseUrl + path
+        val target = "/" + current.baseUrl.toHttpPath() + path
         val signer = HeyCyanRequestSigner(creds.keyId, creds.apiSecret)
         // Guest sessions sign with the guest JWT returned by getGlassesKey; account sessions fall back
         // to the configured account token.
         val headers = signer.headers("POST", target, body, creds.requestToken)
+        // Everything a 401 diagnosis needs, in one line (no token material): which host/path was signed,
+        // the MAC the server sees, and whether the guest identity travels with the request.
+        log(
+            "device-auth: url=$url target=$target mac=$mac normalizedMac=$normalizedMac " +
+                "challenge=${challenge.size}B guest=${config.isGuest} keyId=${creds.keyId} " +
+                "guestId=${creds.guestId.ifBlank { "(none)" }} " +
+                "requestToken=${describeToken(creds.requestToken)}",
+        )
 
-        val reqBuilder = Request.Builder().url(base + path)
+        val reqBuilder = Request.Builder().url(url)
             .post(body.toRequestBody("application/json; charset=utf-8".toMediaType()))
         headers.forEach { (k, v) -> reqBuilder.addHeader(k, v) }
         // Guest sessions must name the guest the JWT was issued to; the offline ticket endpoint rejects
         // the request with 401 "Login JWT required" when it is missing.
         if (creds.guestId.isNotBlank()) reqBuilder.addHeader("X-Guest-Id", creds.guestId)
+        log("device-auth: headers=${headers.keys.joinToString(",")} xGuestId=${creds.guestId.isNotBlank()}")
 
         val respBody = http.newCall(reqBuilder.build()).execute().use { resp ->
             val text = resp.body?.string().orEmpty()
+            log("device-auth: $path HTTP ${resp.code} ${describeJson(text)}")
             if (!resp.isSuccessful) {
                 throw HeyCyanServerAuthException(
-                    reasonForHttp(resp.code), "device-auth HTTP ${resp.code}: ${text.take(200)}",
+                    reasonForHttp(resp.code), "device-auth $path HTTP ${resp.code} at $url: ${text.take(200)}",
                 )
             }
             text
         }
-        return parseTicket(normalizedMac, respBody, offline)
+        return parseTicket(normalizedMac, path, respBody, offline)
     }
 
-    private fun parseTicket(mac: String, json: String, offline: Boolean): ServerSignedTicket {
+    private fun parseTicket(mac: String, path: String, json: String, offline: Boolean): ServerSignedTicket {
         val root = runCatching { JSONObject(json) }.getOrElse {
             throw HeyCyanServerAuthException(HeyCyanServerAuthException.Reason.BAD_RESPONSE, "non-JSON response")
         }
@@ -119,7 +151,7 @@ class HeyCyanServerAuthClient(
         if (retCode != 0) {
             val reason = if (retCode == 401) HeyCyanServerAuthException.Reason.TOKEN_REJECTED
             else HeyCyanServerAuthException.Reason.SERVER_ERROR
-            throw HeyCyanServerAuthException(reason, "device-auth retCode=$retCode: ${root.optString("msg")}")
+            throw HeyCyanServerAuthException(reason, "device-auth $path retCode=$retCode: ${root.optString("msg")}")
         }
         val data = root.optJSONObject("data")
             ?: throw HeyCyanServerAuthException(HeyCyanServerAuthException.Reason.BAD_RESPONSE, "missing data")
@@ -138,20 +170,46 @@ class HeyCyanServerAuthClient(
             ?: HeyCyanServerAuthFrames.toDeviceEpoch(System.currentTimeMillis() / 1000)
         val expiresDevice = data.optLong(expiresField).takeIf { it > 0 }
             ?: throw HeyCyanServerAuthException(HeyCyanServerAuthException.Reason.BAD_RESPONSE, "missing expiry")
-        return ServerSignedTicket.fromServerDeviceEpoch(mac, issuedDevice, expiresDevice, signature)
+        val ticket = ServerSignedTicket.fromServerDeviceEpoch(mac, issuedDevice, expiresDevice, signature)
+        log(
+            "device-auth: ticket mac=${ticket.mac} issued=${ticket.issuedEpoch} " +
+                "expires=${ticket.expiresEpoch} signature=${ticket.signature.size}B",
+        )
+        return ticket
     }
 
     // ---- getGlassesKey bootstrap -------------------------------------------------------------
 
     @Synchronized
-    private fun ensureCredentials(): HeyCyanAppCredentials {
-        credentials?.let { if (it.isUsable && !it.isExpired()) return it }
+    private fun ensureSession(): Session {
+        session?.let { if (it.creds.isUsable && !it.creds.isExpired()) return it }
         val fresh = provision()
-        credentials = fresh
+        session = fresh
         return fresh
     }
 
-    private fun provision(): HeyCyanAppCredentials {
+    /**
+     * Bootstraps the signing credential, with the guest fallback the diagnosis asked for: when the build
+     * carries an account token and the server refuses it (`TOKEN_REJECTED`), the same call is repeated
+     * once without the `token` header so the session degrades to a guest session instead of failing.
+     */
+    private fun provision(): Session {
+        val accountToken = config.accountToken
+        if (accountToken.isNotBlank()) {
+            try {
+                return provision(token = accountToken, withToken = true)
+            } catch (e: HeyCyanServerAuthException) {
+                if (e.reason != HeyCyanServerAuthException.Reason.TOKEN_REJECTED) throw e
+                log("getGlassesKey: the build's account token was rejected (${describeToken(accountToken)})")
+                log("getGlassesKey: retrying once as a guest session without the token header")
+            }
+        }
+        return provision(token = "", withToken = false)
+    }
+
+    private fun provision(token: String, withToken: Boolean): Session {
+        val base = baseFor(withToken)
+        val url = base + "encryption/getGlassesKey"
         val keyPair = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair()
         val pubB64 = Base64.getEncoder().encodeToString(keyPair.public.encoded) // X.509 SubjectPublicKeyInfo DER
         val reqJson = JSONObject()
@@ -164,26 +222,33 @@ class HeyCyanServerAuthClient(
         // account token is the only credential it accepts, and without one it issues a guest session.
         // It returns the per-session signing credential.
         val body = reqJson.toByteArray(Charsets.UTF_8)
-        val reqBuilder = Request.Builder().url(base + "encryption/getGlassesKey")
+        val reqBuilder = Request.Builder().url(url)
             .post(body.toRequestBody("application/json; charset=utf-8".toMediaType()))
         // A guest session sends no token header at all (an empty/unknown one is ignored and answered
         // with a guest JWT, but omitting it is the documented guest path); an account build sends its
         // own token, which makes the server issue an account-bound session.
-        if (config.accountToken.isNotBlank()) reqBuilder.addHeader("token", config.accountToken)
+        if (withToken) reqBuilder.addHeader("token", token)
         val req = reqBuilder.build()
+        log("getGlassesKey: url=$url app=${config.appId} guest=${!withToken} token=${describeToken(token)}")
         val text = http.newCall(req).execute().use { resp ->
             val t = resp.body?.string().orEmpty()
+            log("getGlassesKey: HTTP ${resp.code} ${describeJson(t)}")
             if (!resp.isSuccessful) {
                 throw HeyCyanServerAuthException(
-                    reasonForHttp(resp.code), "getGlassesKey HTTP ${resp.code}: ${t.take(200)}",
+                    reasonForHttp(resp.code), "getGlassesKey HTTP ${resp.code} at $url: ${t.take(200)}",
                 )
             }
             t
         }
-        return parseGlassesKey(text, keyPair)
+        val creds = parseGlassesKey(text, keyPair, url)
+        log(
+            "getGlassesKey: ok keyId=${creds.keyId} guestId=${creds.guestId.ifBlank { "(none)" }} " +
+                "requestToken=${describeToken(creds.requestToken)} expiresAtMs=${creds.expiresAtMs}",
+        )
+        return Session(creds, base)
     }
 
-    private fun parseGlassesKey(json: String, keyPair: KeyPair): HeyCyanAppCredentials {
+    private fun parseGlassesKey(json: String, keyPair: KeyPair, url: String): HeyCyanAppCredentials {
         val root = runCatching { JSONObject(json) }.getOrElse {
             throw HeyCyanServerAuthException(HeyCyanServerAuthException.Reason.BAD_RESPONSE, "getGlassesKey non-JSON")
         }
@@ -195,7 +260,8 @@ class HeyCyanServerAuthClient(
                 HeyCyanServerAuthException.Reason.NOT_AUTHORIZED
             }
             val message = root.optString("message").ifBlank { root.optString("msg") }
-            throw HeyCyanServerAuthException(reason, "getGlassesKey retCode=$retCode: $message")
+            log("getGlassesKey: rejected retCode=$retCode message=$message url=$url")
+            throw HeyCyanServerAuthException(reason, "getGlassesKey retCode=$retCode at $url: $message")
         }
         val data = root.optJSONObject("data")
             ?: root.optJSONArray("data")?.optJSONObject(0)
@@ -264,6 +330,35 @@ class HeyCyanServerAuthClient(
         401, 403 -> HeyCyanServerAuthException.Reason.TOKEN_REJECTED
         else -> HeyCyanServerAuthException.Reason.SERVER_ERROR
     }
+
+    /**
+     * The base URL a session talks to. A token-less guest session always uses the primary host: the
+     * alternate (region) host has no guest path — it answers `getGlassesKey` with `retCode 401
+     * "Not logged in yet or token has expired"` (verified live 2026-12-18 against
+     * `https://hwapi1.qcwxwire.com/glasses/`).
+     */
+    private fun baseFor(withToken: Boolean): String =
+        (if (withToken) config.baseUrlFor(globalRegion) else config.baseUrl).trimEnd('/') + "/"
+
+    /** Never log a token itself: its length and a six-character prefix are enough to spot a stale one. */
+    private fun describeToken(token: String): String =
+        if (token.isBlank()) "(none)" else "len=${token.length} head=${token.take(6)}"
+
+    /**
+     * A body summary that carries no credential material — `getGlassesKey` bodies contain the guest JWT,
+     * so only the return code, the server message and the data field names are reported.
+     */
+    private fun describeJson(body: String): String {
+        val root = runCatching { JSONObject(body) }.getOrNull()
+            ?: return "body=${body.replace('\n', ' ').take(120)}"
+        val code = root.optInt("retCode", root.optInt("code", 0))
+        val message = root.optString("message").ifBlank { root.optString("msg") }
+        val data = root.optJSONObject("data")
+        val keys = if (data != null) data.keys().asSequence().sorted().joinToString(",") else ""
+        return "retCode=$code message=$message data=[$keys]"
+    }
+
+    private fun log(message: String) = logger(message)
 
     private fun String.toHttpPath(): String =
         substringAfter("://").substringAfter('/', "")

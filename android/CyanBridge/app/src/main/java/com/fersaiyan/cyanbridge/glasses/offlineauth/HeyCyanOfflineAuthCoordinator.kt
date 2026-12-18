@@ -74,9 +74,17 @@ class HeyCyanOfflineAuthCoordinator(
             if (!HeyCyanServerAuthConfigProvider.isActive()) return null
             val mac = AppPrefs.DeviceProfile.lastMac.get()?.takeIf { it.isNotBlank() } ?: return null
             val config = HeyCyanServerAuthConfigProvider.fromBuildConfig()
+            // Which credential mode and hosts this build tries, once per unlock: the 1.0.6 log could not
+            // tell a guest bootstrap from an account one, nor which host answered.
+            Log.i(
+                TAG,
+                "server-auth-config: base=${config.baseUrl} alt=${config.altBaseUrl.ifBlank { "(none)" }} " +
+                    "app=${config.appId} token=${if (config.isGuest) "(guest)" else "len=${config.accountToken.length}"} " +
+                    "mac=$mac",
+            )
             val unlocker = HeyCyanServerGateUnlocker(
                 transport = transport,
-                api = HeyCyanServerAuthClient(config),
+                api = HeyCyanServerAuthClient(config, logger = { Log.i(TAG, "server-auth: $it") }),
                 cache = HeyCyanTicketCache(PrefsTicketStore()),
                 config = config,
                 log = { Log.i(TAG, "server-gate: $it") },

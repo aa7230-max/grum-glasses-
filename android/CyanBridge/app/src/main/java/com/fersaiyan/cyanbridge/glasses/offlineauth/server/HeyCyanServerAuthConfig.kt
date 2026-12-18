@@ -46,6 +46,13 @@ data class HeyCyanServerAuthConfig(
          * returns retCode 0 / signatureVersion 2 / guestJwt for exactly this app id.
          */
         const val GUEST_BASE_URL = "https://hw.qlifesnap.com/future/"
+
+        /**
+         * Alternate (non-CN region) host, used only by a session that carries an account token. It has no
+         * guest path: a token-less `getGlassesKey` there answers `retCode 401 "Not logged in yet or token
+         * has expired"` (verified live 2026-12-18), so [HeyCyanServerAuthClient] keeps guest sessions on
+         * [GUEST_BASE_URL] whichever region is selected.
+         */
         const val GUEST_ALT_BASE_URL = "https://hwapi1.qcwxwire.com/glasses/"
         const val GUEST_APP_ID = "PrismPro"
 
