@@ -45,8 +45,10 @@ fun CyanBridgeBottomBar(
         modifier = modifier,
         containerColor = MaterialTheme.colorScheme.surfaceContainer,
     ) {
+        // 구름 안경: the Tasker "플러그인" tab is never offered (owner 2026-12-18: "필요 없는 건 다 없애줘").
         // Accessible mode keeps Home, Chats and Settings on every screen that draws the bar (Android).
-        val hidden = if (accessibleMode) hiddenDestinations + AppDestination.MEDIA + AppDestination.PLUGINS else hiddenDestinations
+        val hidden = if (accessibleMode) hiddenDestinations + AppDestination.MEDIA + AppDestination.PLUGINS
+        else hiddenDestinations + AppDestination.PLUGINS
         AppDestination.entries.filterNot { it in hidden }.forEach { destination ->
             val isSelected = destination == selected
             ShortNavigationBarItem(

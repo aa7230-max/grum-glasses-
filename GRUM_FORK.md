@@ -1,5 +1,50 @@
 # 구름 글라스 (Grum Glasses) — CyanBridge 포크
 
+## 구름 안경 1.0.8 (2026-12-18) — 7칸 구조 · 눈 연속대화/문제풀이/빠른 답 · 음향·이퀄라이저 · 헤이 구름 · 단답카드
+
+승룡님 지시: "계속 보면서 대화해야 하고 문제도 풀고 분석하고, 답변은 빨라야 하고", "헤이 구름 부르면 응답하게",
+"음향 이퀄라이저 조절하게 … 각 주파수 밴드를 손으로 올리고 내리게", "필요없는 어플기능 이번에 다 제거",
+"홈·녹음메모·카메라 영상 자료·실시간 채팅·서버 연결 설정·음향 조절·추가 어플 계획 이렇게만 있어도 충분".
+
+- **앱을 7칸으로**: `shared/ui/grum/GrumGlassesHome.kt`(셸·하단 7탭·홈) + `GrumTabs.kt`(나머지 6칸).
+  홈 · 녹음메모 · 카메라(영상 자료 확인) · 채팅 · 서버 · 음향 · 앱. 온보딩 제거.
+- **구름이 눈 (`GrumEye.kt`)**:
+  - **계속 보며 대화**: 답한 뒤 마이크로 후속 질문을 듣고(오류 없으면) 이어서 답한다. "다시 봐줘 / 지금 이건 뭐야"이거나
+    마지막 사진이 15초를 넘으면 **새 프레임을 다시 찍어** 최신 시야로 답하고, 최근 6줄을 `history`로 함께 보낸다.
+    "그만" 또는 두 번 침묵이면 끝난다. 화면의 '대화 멈추기'로도 끝낼 수 있다.
+  - **빠른 답**: 서버 스트리밍 창구 `/v1/glasses/live/grum-turn/stream`(SSE `{say,audioBase64}` → `{done:true,reply}`)로
+    첫 문장이 만들어지는 즉시 구름이 목소리를 문장 순서대로 재생. 실패하면 일반 `grum-turn`, 그다음 `/v1/chat/completions`.
+  - **적정 사진 크기**: 긴 변 1280px·JPEG 82%로 줄여 업로드(글씨는 읽히고 전송은 빠르게).
+  - **문제 풀이 모드(`solve`)**: 글씨·수식·보기(①②③④)를 정확히 읽고 핵심 공식 → 풀이 과정 → 최종 정답 순서로 답하는
+    프롬프트(`GrumEyeScript.PROBLEM_RULE`). 답을 '오답 메모'(`단답카드 오답` 폴더, 서버 add_note + 폰 백업)로 남길 수 있다.
+  - 시야 프롬프트 강화(`VISION_RULE`): "사진 속 글씨·숫자·물체·상황을 구체적이고 정확하게 보고… 확실하지 않으면 추측하지 말고".
+  - 빠른 보컬·악상 메모(`quickMemo`): 폰 JSONL 즉시 저장 + 구름이 노트 `보컬·악상 메모` 폴더.
+  - 모든 턴은 채팅 로그(`GrumChat`)와 구름 대화 기록(`/glasses/live/log`)에도 남는다.
+- **헤이 구름 (`GrumWake.kt`)**: 토글 ON일 때만 폰 마이크로 "헤이 구름 / 구름아"를 듣는다(부분 결과로 즉시 감지).
+  들리면 효과음 → 구름이 "응, 구름아. 뭐 보고 싶어?" → 눈 연속 대화 시작. 눈이 말하는 중엔 듣지 않고,
+  침묵·오류 시 백오프 재시작, 잦은 오류(5회)·권한 막힘·인식기 없음이면 스스로 끄고 이유를 보여 준다.
+  마이크 권한은 토글을 켤 때 한 번 요청(XXPermissions).
+- **음향 조절 (`GrumAudio.kt`)**: `AudioManager.STREAM_MUSIC` 볼륨, `Equalizer`(출력 믹스) 5밴드 수동 슬라이더
+  (60Hz·230Hz·910Hz·3.6kHz·14kHz, 0~100 = -1500~+1500 mB로 매핑), `Virtualizer` 공간감, `BassBoost` 저음,
+  프리셋(기본·보컬 선명·공간감 넓게·저음 탄탄) + 직접 조절. SharedPreferences 저장, 효과를 못 여는 폰은 이유를 표시.
+  음악 미디어 키(이전/재생·멈춤/다음)도 이 칸으로 옮겼다.
+- **녹음메모**: 안경 녹음 토글(`StartAudioRecording`) + 보컬/악상 메모 입력(`GrumMemo.kt`, `grum_memos.jsonl`).
+- **실시간 채팅 (`GrumChat.kt`)**: 눈·문제 풀이·기억·안경 대화와 직접 보낸 메시지를 한 로그(`grum_chat.jsonl`)로.
+  텍스트 전송은 `GrumEye.askText`(사진 없이 같은 무료 창구, 소리는 내지 않음).
+- **카메라·영상 자료**: 사진·영상 토글·가져오기(진행률)·갤러리(`AppRoute.SYNCED_MEDIA`) 열기.
+- **추가 어플/단답카드 (`GrumQuiz.kt`)**: 단답카드 문제집(전기·위험물 실기 134장, answerbook-cards.json과 같은 카드)을
+  한 장씩 TTS로 읽어 주고 생각할 시간 뒤 정답·암기 메모를 읽는 음성 암기 퀴즈(정답 보기·다음·멈추기),
+  '단답카드 문제 풀기'는 눈으로 문제를 찍어 `solve` 모드로 풀이. 우리 앱 슬롯(구름앱·안경 대화 기록·사진·서버 설정).
+- **CyanBridge 잔재 제거**:
+  - 하단 `플러그인(Tasker)` 탭: `CyanBridgeBottomBar`에서 항상 숨김(+`CyanBridgeApp` hiddenDestinations).
+  - 5단계 온보딩: `MainActivity.openStartScreen`이 `WelcomeDestination`을 띄우지 않고 바로 구름 안경 홈으로 간다
+    (`onboarding_completed=true`). 배터리 최적화 온보딩 안내·"왜 설치했나요" 설문·라이브 팁 자동 표시 제거.
+  - 단어: `voice_enroll_title`을 "구름이에게 내 목소리 알려주기"로.
+- **인증 불변**: `HeyCyanServerAuth*`·`HeyCyanOfflineAuth*` 한 줄도 수정하지 않았다.
+- **검증**: `work/jvmcheck/run108.sh` — `GrumEyeScriptTest` 13건(JUnit) 통과.
+  `work/jvmcheck/run108stub.sh` — `grum/*.kt` 6개 파일(GrumEye·GrumAudio·GrumWake·GrumMemo·GrumChat·GrumQuiz) 스텁 컴파일 통과.
+- versionCode 9 / versionName "1.0.8". Compose UI(`GrumGlassesHome.kt`·`GrumTabs.kt`)와 MainActivity는 CI 빌드로 최종 검증.
+
 스카이 핏 AI 글라스 A1(AG-A1, HeyCyan 기반)을 구름(구름 서버)과 연결하기 위한
 CyanBridge(Apache 2.0) 포크입니다. HeyCyan 연결·호출어/버튼 질문·번역·
 사진/영상 동기화·음성 메모 등 기존 기능은 그대로 두고, 기본 AI만 구름으로 바꿨습니다.

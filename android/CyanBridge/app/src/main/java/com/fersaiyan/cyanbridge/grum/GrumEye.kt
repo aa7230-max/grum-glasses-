@@ -1,8 +1,17 @@
 package com.fersaiyan.cyanbridge.grum
 
+import android.Manifest
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.media.AudioAttributes
 import android.media.MediaPlayer
+import android.os.Bundle
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
 import android.util.Log
 import android.widget.Toast
 import com.fersaiyan.cyanbridge.ai.image.ImageThumbnailQuality
@@ -24,36 +33,49 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Base64
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
 
 /**
  * 구름이 눈 — the glasses camera as 구름이's eye (owner 2026-12-18: "완전 우리식대로 … 구름이 눈을 만드는거야").
  *
- * Three things, all on the phone plus the owner's own 구름 server (clover):
- * - **look()**: one tap (or the glasses' AI button through the engine) takes one frame and asks 구름이 about it
- *   (`POST /v1/glasses/live/grum-turn` — one frame + what was said → her short answer and her own voice).
- * - **remember()**: the same frame, asked to be kept, then written into her notes (`POST /v1/glasses/live/tool`
- *   `add_note` in [GrumEyeScript.MEMORY_FOLDER]). A server that cannot be reached keeps the note on the phone.
- * - **setQuiet()**: 조용한 동행 — Live stops, the glasses keep listening for their own wake word, and nothing talks
- *   until the owner calls or presses the button.
+ * 1.0.8 — "계속 보면서 대화해야 하고 문제도 풀고 분석하고, 답변은 빨라야 하고":
+ * - **look()**: one frame → 구름이 answers (vision rule: read the writing, name the thing, never guess).
+ * - **solve()**: 문제 풀이 — reads the text/formula/choices and answers 공식 → 풀이 → 정답.
+ * - **startConversation()**: continuous talk. After each answer she listens for the follow-up; "다시 봐줘 / 지금 이건
+ *   뭐야" or a frame older than [GrumEyeScript.FRAME_MAX_AGE_MS] takes a **fresh frame**, and the last lines of this
+ *   talk travel with every request (`history`). "그만" or two silent turns end it.
+ * - **remember()**: the same frame, kept in her notes (`add_note`, folder "구름이 눈"; phone fallback).
+ * - **setQuiet()**: 조용한 동행 — Live stops, only the wake word / button wakes her.
+ * - **quickMemo()**: a vocal / melody idea saved at once (notes folder "보컬·악상 메모" + phone copy).
+ * - **askText()**: the same free window without a photo (chat tab).
  *
- * Nothing here invents a route: the key and address are the ones the owner already saved for the 구름 server, and a
- * photo leaves the phone only as the one frame of a question he asked. Failures say what failed.
+ * Speed: the answer comes through the server's streaming twin (`/glasses/live/grum-turn/stream`): the first sentence
+ * is spoken as soon as it exists, each audio piece played in order. The photo is shrunk to [MAX_EDGE] px / JPEG
+ * [JPEG_QUALITY] — text stays readable, the upload is a fraction of the raw frame. If the stream cannot answer, the
+ * plain grum-turn and then the OpenAI-compatible route (`/chat/completions`) are tried.
+ *
+ * Nothing here invents a route: the key and address are the ones the owner already saved for the 구름 server.
  */
 object GrumEye {
     private const val TAG = "GrumEye"
@@ -64,8 +86,13 @@ object GrumEye {
     private const val KEY_LAST_SAVED = "last_saved"
     private const val MAX_IMAGE_BYTES = 3 * 1024 * 1024
     private const val LOCAL_MEMORY_FILE = "grum_eye_memory.jsonl"
+    private const val MAX_EDGE = 1280
+    private const val JPEG_QUALITY = 82
+    private const val HISTORY_MAX = 6
+    private const val LISTEN_TIMEOUT_MS = 12_000L
+    private const val SILENT_TURNS_TO_END = 2
 
-    /** What the 구름이 눈 section shows. Everything but [quiet] is about the last look. */
+    /** What the 구름이 눈 section shows. Everything but [quiet] is about the last look / the talk going on now. */
     data class EyeState(
         val busy: Boolean = false,
         /** What is happening right now ("안경으로 사진 찍는 중…"), empty when idle. */
@@ -74,6 +101,18 @@ object GrumEye {
         val savedTitle: String? = null,
         val error: String? = null,
         val quiet: Boolean = false,
+        /** Continuous talk is on: after answering, 구름이 listens for the next question. */
+        val conversation: Boolean = false,
+        /** The microphone is open for the follow-up right now. */
+        val listening: Boolean = false,
+        /** The last follow-up that was heard in the continuous talk. */
+        val heard: String = "",
+        /** "", "look", "solve", "remember" — the answer on screen belongs to this action. */
+        val mode: String = "",
+        /** How many exchanges this continuous talk has had. */
+        val turns: Int = 0,
+        /** Whether the last answer can be kept as a wrong-answer note (solve mode). */
+        val canSaveWrong: Boolean = false,
     ) {
         /** The shared home screen's own type, filled by name (the two are the same shape). */
         fun toUi(): com.fersaiyan.cyanbridge.shared.ui.grum.GrumEyeUi =
@@ -84,8 +123,19 @@ object GrumEye {
                 savedTitle = savedTitle,
                 error = error,
                 quiet = quiet,
+                conversation = conversation,
+                listening = listening,
+                heard = heard,
+                mode = mode,
+                turns = turns,
+                canSaveWrong = canSaveWrong,
             )
     }
+
+    private data class Line(val fromUser: Boolean, val text: String)
+
+    private enum class HeardKind { TEXT, SILENCE, ERROR }
+    private data class Heard(val kind: HeardKind, val text: String = "", val code: Int = 0)
 
     private val _state = MutableStateFlow(EyeState())
     val state: StateFlow<EyeState> = _state.asStateFlow()
@@ -94,19 +144,33 @@ object GrumEye {
     private var job: Job? = null
 
     @Volatile
+    private var conversationActive = false
+
+    @Volatile
     private var voicePlayer: MediaPlayer? = null
+
+    @Volatile
+    private var recognizer: SpeechRecognizer? = null
+
+    /** Asked to stop (button) while a turn is in flight. */
+    @Volatile
+    private var stopRequested = false
 
     private val http: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .connectTimeout(10, TimeUnit.SECONDS)
-            .readTimeout(25, TimeUnit.SECONDS)
-            .writeTimeout(25, TimeUnit.SECONDS)
+            .readTimeout(40, TimeUnit.SECONDS)
+            .writeTimeout(30, TimeUnit.SECONDS)
             .build()
     }
+
+    /** True while a continuous talk owns the glasses and the microphone (the wake listener waits). */
+    fun isTalking(): Boolean = conversationActive || (job?.isActive == true && _state.value.conversation)
 
     /** Reads the saved quiet mode and the last look back (the screen was closed and reopened). */
     fun refresh(context: Context) {
         val prefs = prefs(context)
+        if (job?.isActive == true) return
         _state.value = _state.value.copy(
             quiet = prefs.getBoolean(KEY_QUIET, false),
             answer = prefs.getString(KEY_LAST_ANSWER, null),
@@ -118,12 +182,83 @@ object GrumEye {
 
     /** 원터치 시야 질문: take one frame and ask 구름이 about it. [asked] is what the owner said, if anything. */
     fun look(context: Context, asked: String? = null) {
-        begin(context, asked = asked, remember = false)
+        beginOneShot(context, asked = asked, remember = false, problem = false)
+    }
+
+    /** 문제 풀이: the frame is a problem (text/formula/choices) — 공식 → 풀이 → 정답. */
+    fun solve(context: Context, asked: String? = null) {
+        beginOneShot(context, asked = asked, remember = false, problem = true)
     }
 
     /** 본 것 기억하기: take one frame, have 구름이 put it in a line, and keep that line in her notes. */
     fun remember(context: Context) {
-        begin(context, asked = null, remember = true)
+        beginOneShot(context, asked = null, remember = true, problem = false)
+    }
+
+    /** 연속 대화 시작: look once, answer, then keep listening for follow-ups ("계속 보면서 대화"). */
+    fun startConversation(context: Context, problem: Boolean = false) {
+        val app = context.applicationContext
+        if (job?.isActive == true) {
+            Toast.makeText(app, "아직 구름이가 보고 있어요", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val blocked = blockedReason(app)
+        if (blocked != null) {
+            _state.value = _state.value.copy(busy = false, stage = "", error = blocked)
+            Toast.makeText(app, blocked, Toast.LENGTH_LONG).show()
+            return
+        }
+        if (!hasMicPermission(app)) {
+            val msg = "마이크 권한이 없어서 이어서 듣지 못해요. 한 번만 보고 싶으면 '지금 눈으로 보기'를 눌러 주세요."
+            _state.value = _state.value.copy(busy = false, stage = "", error = msg)
+            Toast.makeText(app, msg, Toast.LENGTH_LONG).show()
+            return
+        }
+        conversationActive = true
+        stopRequested = false
+        _state.value = _state.value.copy(
+            busy = true,
+            stage = "안경으로 사진 찍는 중…",
+            error = null,
+            answer = null,
+            conversation = true,
+            listening = false,
+            heard = "",
+            mode = if (problem) "solve" else "look",
+            turns = 0,
+            canSaveWrong = false,
+        )
+        job = scope.launch {
+            try {
+                runConversation(app, problem)
+            } catch (e: Exception) {
+                Log.w(TAG, "talk failed: ${e.javaClass.simpleName}")
+                _state.value = _state.value.copy(
+                    busy = false,
+                    stage = "",
+                    error = "구름이가 보지 못했어요. " + failureLine(e),
+                )
+            } finally {
+                conversationActive = false
+                destroyRecognizer()
+                _state.value = _state.value.copy(
+                    busy = false,
+                    conversation = false,
+                    listening = false,
+                    stage = "",
+                )
+            }
+        }
+    }
+
+    /** Ends the continuous talk ("그만" button). The answer already on screen stays. */
+    fun stopConversation(context: Context) {
+        stopRequested = true
+        conversationActive = false
+        cancelListening()
+        scope.launch {
+            _state.value = _state.value.copy(listening = false, stage = "그만 들을게요.")
+        }
     }
 
     /**
@@ -146,9 +281,9 @@ object GrumEye {
         Toast.makeText(app, if (on) "조용한 동행 — 부를 때만 보고 대답해요" else "조용한 동행 꺼짐", Toast.LENGTH_SHORT).show()
     }
 
-    // ---- the one look ---------------------------------------------------------------------------------------
+    // ---- one-shot look -----------------------------------------------------------------------------------------
 
-    private fun begin(context: Context, asked: String?, remember: Boolean) {
+    private fun beginOneShot(context: Context, asked: String?, remember: Boolean, problem: Boolean) {
         val app = context.applicationContext
         if (job?.isActive == true) {
             Toast.makeText(app, "아직 구름이가 보고 있어요", Toast.LENGTH_SHORT).show()
@@ -160,10 +295,19 @@ object GrumEye {
             Toast.makeText(app, blocked, Toast.LENGTH_LONG).show()
             return
         }
-        _state.value = _state.value.copy(busy = true, stage = "안경으로 사진 찍는 중…", error = null)
+        _state.value = _state.value.copy(
+            busy = true,
+            stage = "안경으로 사진 찍는 중…",
+            error = null,
+            conversation = false,
+            listening = false,
+            heard = "",
+            mode = if (remember) "remember" else if (problem) "solve" else "look",
+            canSaveWrong = false,
+        )
         job = scope.launch {
             try {
-                runLook(app, asked = asked, remember = remember)
+                runLook(app, asked = asked, remember = remember, problem = problem)
             } catch (e: Exception) {
                 Log.w(TAG, "look failed: ${e.javaClass.simpleName}")
                 _state.value = _state.value.copy(
@@ -175,59 +319,252 @@ object GrumEye {
         }
     }
 
-    private suspend fun runLook(context: Context, asked: String?, remember: Boolean) {
-        val statement = GrumEyeScript.question(asked)
-        val question = if (remember) GrumEyeScript.REMEMBER_QUESTION else statement
-
+    private suspend fun runLook(context: Context, asked: String?, remember: Boolean, problem: Boolean) {
+        val question = when {
+            remember -> GrumEyeScript.REMEMBER_QUESTION
+            problem -> GrumEyeScript.problem(asked)
+            else -> GrumEyeScript.question(asked)
+        }
         val jpeg = capture(context)
         stage("구름이가 보고 있어요…")
 
-        val turn = askGrumTurn(context, question, jpeg)
-        val reply = turn?.reply ?: askChatCompletions(context, question, jpeg)
-            ?: throw IllegalStateException("서버가 답을 주지 않았어요")
-        val cleanReply = reply.trim()
-        if (cleanReply.isEmpty()) throw IllegalStateException("빈 답이 왔어요")
-
-        if (!remember) {
-            _state.value = _state.value.copy(answer = cleanReply, busy = false, stage = "", error = null)
-            prefs(context).edit().putString(KEY_LAST_ANSWER, cleanReply).apply()
-            speak(context, cleanReply, turn)
-            runCatching { GrumLive.log(context, statement, cleanReply) }
+        if (remember) {
+            val reply = askOnce(context, question, jpeg, history = emptyList(), stream = false)
+            val clean = reply.reply.trim()
+            if (clean.isEmpty()) throw IllegalStateException("빈 답이 왔어요")
+            val title = GrumEyeScript.memoryTitle(stampNow())
+            val body = GrumEyeScript.memoryBody(clean)
+            stage("기억에 남기는 중…")
+            val kept = saveNote(context, title, body, GrumEyeScript.MEMORY_FOLDER)
+            if (!kept) keepOnPhone(context, LOCAL_MEMORY_FILE, title, body)
+            val savedLabel = if (kept) title else "$title (폰에 남김)"
+            _state.value = _state.value.copy(savedTitle = savedLabel, busy = false, stage = "", error = null)
+            prefs(context).edit().putString(KEY_LAST_SAVED, savedLabel).apply()
+            GrumChat.append(context, fromUser = false, text = clean, tag = "기억")
+            speakWithTts(context, GrumEyeScript.savedCue(clean))
             return
         }
 
-        // 본 것 기억하기: keep the line in 구름이's notes; never lose it when the server cannot take it.
-        val title = GrumEyeScript.memoryTitle(stampNow())
-        val body = GrumEyeScript.memoryBody(cleanReply)
-        stage("기억에 남기는 중…")
-        val kept = saveNote(context, title, body)
-        if (!kept) keepOnPhone(context, title, body)
-        val savedLabel = if (kept) title else "$title (폰에 남김)"
-        _state.value = _state.value.copy(savedTitle = savedLabel, busy = false, stage = "", error = null)
-        prefs(context).edit().putString(KEY_LAST_SAVED, savedLabel).apply()
-        speakWithTts(context, GrumEyeScript.savedCue(cleanReply))
+        // Look / solve: streaming first so the answer starts speaking as soon as the first sentence exists.
+        val history = ArrayList<Line>()
+        val reply = askStreamingOrFallback(context, question, jpeg, history) { partial ->
+            _state.value = _state.value.copy(answer = partial)
+        }
+        val cleanReply = reply.trim()
+        if (cleanReply.isEmpty()) throw IllegalStateException("빈 답이 왔어요")
+        _state.value = _state.value.copy(
+            answer = cleanReply,
+            busy = false,
+            stage = "",
+            error = null,
+            canSaveWrong = problem,
+        )
+        prefs(context).edit().putString(KEY_LAST_ANSWER, cleanReply).apply()
+        GrumChat.append(context, fromUser = false, text = cleanReply, tag = if (problem) "문제" else "눈")
+        runCatching { GrumLive.log(context, asked?.trim().orEmpty().ifEmpty { if (problem) "이 문제 풀어줘" else "지금 뭐 보여?" }, cleanReply) }
     }
 
-    /** Why a look cannot start now, in the owner's words, or null when it can. */
-    private fun blockedReason(context: Context): String? {
-        val connected = runCatching { BleOperateManager.getInstance().isConnected }.getOrDefault(false)
-        if (!connected) return "안경을 먼저 연결해 주세요."
-        if (runCatching { DeviceProfileStore.selectedClass(context) }.getOrNull() != DeviceClass.HEY_CYAN) {
-            return "지금 안경에서는 사진을 가져올 수 없어요."
+    // ---- continuous talk ---------------------------------------------------------------------------------------
+
+    private suspend fun runConversation(context: Context, startWithProblem: Boolean) {
+        val history = ArrayList<Line>()
+        val problemMode = startWithProblem
+        var jpeg: ByteArray? = null
+        var frameAt = 0L
+        var turns = 0
+        var pendingQuestion: String = if (problemMode) GrumEyeScript.problem(null) else GrumEyeScript.question(null)
+        var pendingSpoken: String = if (problemMode) "사진 속 문제를 풀어 줘" else "지금 눈으로 보기"
+        var first = true
+
+        while (conversationActive && !stopRequested) {
+            // 1) a fresh frame when there is none, at the start, or when the last one is getting old
+            val now = System.currentTimeMillis()
+            if (jpeg == null || first || GrumEyeScript.shouldRecapture(null, now - frameAt)) {
+                stage("안경으로 사진 찍는 중…")
+                jpeg = capture(context)
+                frameAt = System.currentTimeMillis()
+            }
+            val frame = jpeg ?: break
+
+            // 2) ask 구름이 (streaming; the first sentence is spoken the moment it exists)
+            _state.value = _state.value.copy(
+                busy = true,
+                stage = if (turns == 0) "구름이가 보고 있어요…" else "구름이가 답하는 중…",
+                error = null,
+                listening = false,
+            )
+            val t0 = System.currentTimeMillis()
+            val question = pendingQuestion
+            val spokenByUser = pendingSpoken
+            val reply = askStreamingOrFallback(context, question, frame, history) { partial ->
+                _state.value = _state.value.copy(answer = partial)
+            }.trim()
+            if (reply.isEmpty()) throw IllegalStateException("서버가 답을 주지 않았어요")
+            turns += 1
+            if (spokenByUser.isNotBlank()) history.add(Line(true, spokenByUser))
+            history.add(Line(false, reply))
+            while (history.size > HISTORY_MAX) history.removeAt(0)
+            GrumChat.append(context, fromUser = true, text = spokenByUser.ifBlank { question }, tag = "안경")
+            GrumChat.append(context, fromUser = false, text = reply, tag = if (problemMode) "문제" else "눈")
+            runCatching { GrumLive.log(context, spokenByUser.ifBlank { question }, reply) }
+            _state.value = _state.value.copy(
+                answer = reply,
+                turns = turns,
+                busy = false,
+                stage = "",
+                canSaveWrong = problemMode,
+            )
+            prefs(context).edit().putString(KEY_LAST_ANSWER, reply).apply()
+            Log.i(TAG, "talk turn $turns in ${System.currentTimeMillis() - t0}ms")
+            first = false
+            if (!conversationActive || stopRequested) break
+
+            // 3) listen for the follow-up until something is heard or she has been quiet long enough
+            var heardText: String? = null
+            var silent = 0
+            while (conversationActive && !stopRequested && heardText == null) {
+                _state.value = _state.value.copy(listening = true, stage = "듣고 있어요… 말해 주세요")
+                val h = listenOnce(context)
+                _state.value = _state.value.copy(listening = false)
+                if (!conversationActive || stopRequested) break
+                when (h.kind) {
+                    HeardKind.SILENCE -> {
+                        silent += 1
+                        if (silent >= SILENT_TURNS_TO_END) {
+                            _state.value = _state.value.copy(stage = "조용해서 그만 들을게요.")
+                            conversationActive = false
+                        } else {
+                            _state.value = _state.value.copy(stage = "아직 듣고 있어요…")
+                        }
+                    }
+                    HeardKind.ERROR -> {
+                        Log.w(TAG, "listen error ${h.code}")
+                        _state.value = _state.value.copy(error = "마이크를 쓰지 못했어요 (${h.code})", stage = "")
+                        conversationActive = false
+                    }
+                    HeardKind.TEXT -> {
+                        val text = h.text.trim()
+                        if (text.isEmpty()) { silent += 1; continue }
+                        _state.value = _state.value.copy(heard = text)
+                        if (GrumEyeScript.endsTalk(text)) {
+                            _state.value = _state.value.copy(stage = "그만 볼게요.")
+                            conversationActive = false
+                        } else {
+                            heardText = text
+                        }
+                    }
+                }
+            }
+            val text = heardText
+            if (!conversationActive || stopRequested || text == null) break
+
+            // 4) "다시 봐줘 / 지금 이건 뭐야" or an old frame → a fresh frame; the last lines go along as history
+            val age = System.currentTimeMillis() - frameAt
+            val relook = GrumEyeScript.wantsLookAgain(text)
+            if (relook || age >= GrumEyeScript.FRAME_MAX_AGE_MS) {
+                stage("다시 보는 중…")
+                jpeg = capture(context)
+                frameAt = System.currentTimeMillis()
+                pendingQuestion = when {
+                    problemMode -> GrumEyeScript.problem(text)
+                    relook -> GrumEyeScript.question(text)
+                    else -> GrumEyeScript.followUp("$text (방금 새로 찍은 화면이야)")
+                }
+            } else {
+                pendingQuestion = if (problemMode) GrumEyeScript.problem(text) else GrumEyeScript.followUp(text)
+            }
+            pendingSpoken = text
         }
-        if (endpoint(context) == null) return "구름 서버 열쇠가 없어요 · 구름 서버 설정에서 한 번 넣어 주세요."
-        if (GrumAiMode.choice(context) != GrumAiChoice.GRUM) return "AI를 '구름이'로 고르면 눈으로 봐요."
-        return null
+        if (turns > 0) _state.value = _state.value.copy(stage = _state.value.stage.ifBlank { "대화를 마쳤어요." })
     }
 
-    /** One fresh frame from the glasses, kept under the app's cache for the memory fallback and logs. */
-    private suspend fun capture(context: Context): ByteArray = withContext(Dispatchers.IO) {
-        val photo = GlassesAiPhotoCapture(context).capture(quality = ImageThumbnailQuality.CLEARER.sdkValue)
-        if (photo.jpeg.isEmpty() || photo.jpeg.size > MAX_IMAGE_BYTES) {
-            throw IllegalStateException("사진이 비어 있거나 너무 커요")
+    // ---- microphone (continuous talk + wake word both use SpeechRecognizer, one at a time) --------------------
+
+    private fun hasMicPermission(context: Context): Boolean =
+        context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
+    private fun ensureRecognizer(context: Context): SpeechRecognizer? {
+        if (!SpeechRecognizer.isRecognitionAvailable(context)) return null
+        recognizer?.let { return it }
+        return runCatching { SpeechRecognizer.createSpeechRecognizer(context) }
+            .onFailure { Log.w(TAG, "recognizer create failed: ${it.javaClass.simpleName}") }
+            .getOrNull()
+            ?.also { recognizer = it }
+    }
+
+    private fun destroyRecognizer() {
+        runCatching { recognizer?.destroy() }
+        recognizer = null
+    }
+
+    private fun cancelListening() {
+        runCatching { recognizer?.cancel() }
+    }
+
+    private fun listenIntent(): Intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+        putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+        putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ko-KR")
+        putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+        putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
+        putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1600L)
+        putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1200L)
+    }
+
+    /** One microphone window; resumes with what was heard, a silence, or an error. Runs on the main thread. */
+    private suspend fun listenOnce(context: Context): Heard = suspendCancellableCoroutine { cont ->
+        val rec = ensureRecognizer(context)
+        if (rec == null) {
+            if (cont.isActive) cont.resume(Heard(HeardKind.ERROR, code = -1))
+            return@suspendCancellableCoroutine
         }
-        eyeCacheDir(context).resolve("eye_${System.currentTimeMillis()}.jpg").writeBytes(photo.jpeg)
-        photo.jpeg
+        var done = false
+        val timeout = scope.launch {
+            delay(LISTEN_TIMEOUT_MS)
+            if (!done) {
+                done = true
+                cancelListening()
+                if (cont.isActive) cont.resume(Heard(HeardKind.SILENCE))
+            }
+        }
+        fun finish(h: Heard) {
+            if (done) return
+            done = true
+            timeout.cancel()
+            if (cont.isActive) cont.resume(h)
+        }
+        runCatching {
+            rec.setRecognitionListener(object : RecognitionListener {
+                override fun onReadyForSpeech(params: Bundle?) {}
+                override fun onBeginningOfSpeech() {}
+                override fun onRmsChanged(rmsdB: Float) {}
+                override fun onBufferReceived(buffer: ByteArray?) {}
+                override fun onEndOfSpeech() {}
+                override fun onPartialResults(partialResults: Bundle?) {}
+                override fun onEvent(eventType: Int, params: Bundle?) {}
+
+                override fun onError(error: Int) {
+                    when (error) {
+                        SpeechRecognizer.ERROR_NO_MATCH,
+                        SpeechRecognizer.ERROR_SPEECH_TIMEOUT,
+                        -> finish(Heard(HeardKind.SILENCE))
+                        else -> finish(Heard(HeardKind.ERROR, code = error))
+                    }
+                }
+
+                override fun onResults(results: Bundle?) {
+                    val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+                    finish(Heard(HeardKind.TEXT, text = text))
+                }
+            })
+            rec.startListening(listenIntent())
+        }.onFailure {
+            Log.w(TAG, "listen failed: ${it.javaClass.simpleName}")
+            finish(Heard(HeardKind.ERROR, code = -2))
+        }
+        cont.invokeOnCancellation {
+            timeout.cancel()
+            cancelListening()
+        }
     }
 
     // ---- the server -----------------------------------------------------------------------------------------
@@ -242,14 +579,132 @@ object GrumEye {
         return base to key
     }
 
+    private fun historyJson(history: List<Line>): JSONArray {
+        val arr = JSONArray()
+        history.takeLast(HISTORY_MAX).forEach { line ->
+            arr.put(JSONObject().put("role", if (line.fromUser) "user" else "grum").put("text", line.text.take(160)))
+        }
+        return arr
+    }
+
+    private fun requestBody(question: String, jpeg: ByteArray?, history: List<Line>): JSONObject {
+        val body = JSONObject().put("text", question)
+        if (jpeg != null) {
+            body.put("imageBase64", "data:image/jpeg;base64," + Base64.getEncoder().encodeToString(jpeg))
+            body.put("mimeType", "image/jpeg")
+        }
+        if (history.isNotEmpty()) body.put("history", historyJson(history))
+        return body
+    }
+
+    /**
+     * Streaming first (first sentence spoken the moment it exists), then the plain grum-turn, then the
+     * OpenAI-compatible route. [onPartial] receives the answer text as it grows. Audio chunks are played in order.
+     */
+    private suspend fun askStreamingOrFallback(
+        context: Context,
+        question: String,
+        jpeg: ByteArray?,
+        history: List<Line>,
+        speakAudio: Boolean = true,
+        onPartial: (String) -> Unit,
+    ): String {
+        val streamed = runCatching { askGrumTurnStream(context, question, jpeg, history, speakAudio, onPartial) }
+            .onFailure { Log.w(TAG, "stream failed: ${it.javaClass.simpleName}") }
+            .getOrNull()
+        if (!streamed.isNullOrBlank()) return streamed
+
+        val plain = runCatching { askGrumTurn(context, question, jpeg, history) }.getOrNull()
+        if (plain != null && plain.reply.isNotBlank()) {
+            onPartial(plain.reply)
+            if (speakAudio) speakAnswer(context, plain)
+            return plain.reply
+        }
+        val chat = askChatCompletions(context, question, jpeg, history)
+            ?: throw IllegalStateException("서버가 답을 주지 않았어요")
+        onPartial(chat)
+        if (speakAudio) speakWithTts(context, GrumEyeScript.forSpeech(chat))
+        return chat
+    }
+
+    private suspend fun askOnce(context: Context, question: String, jpeg: ByteArray, history: List<Line>, stream: Boolean): Answer {
+        if (stream) {
+            var acc = ""
+            val s = runCatching { askGrumTurnStream(context, question, jpeg, history, true) { p -> acc = p } }.getOrNull()
+            if (!s.isNullOrBlank()) return Answer(s, null, null)
+        }
+        return askGrumTurn(context, question, jpeg, history)
+            ?: askChatCompletions(context, question, jpeg, history)?.let { Answer(it, null, null) }
+            ?: throw IllegalStateException("서버가 답을 주지 않았어요")
+    }
+
+    /**
+     * The server's streaming twin `POST /glasses/live/grum-turn/stream` (SSE `data: {...}`):
+     * `{say, audioBase64, mime}` pieces as they are made, then `{done:true, reply, ...}`.
+     * Each audio piece is played before the next is read (order kept, no overlap). Returns null when nothing came.
+     */
+    private suspend fun askGrumTurnStream(
+        context: Context,
+        question: String,
+        jpeg: ByteArray?,
+        history: List<Line>,
+        speakAudio: Boolean = true,
+        onPartial: (String) -> Unit,
+    ): String? = withContext(Dispatchers.IO) {
+        val (base, key) = endpoint(context) ?: return@withContext null
+        val body = requestBody(question, jpeg, history).toString()
+        val request = Request.Builder()
+            .url(base + "/glasses/live/grum-turn/stream")
+            .header("Authorization", "Bearer $key")
+            .header("Accept", "text/event-stream")
+            .post(body.toRequestBody(JSON_TYPE))
+            .build()
+        var acc = ""
+        var finalReply: String? = null
+        var gotAny = false
+        try {
+            http.newCall(request).execute().use { res ->
+                if (!res.isSuccessful) {
+                    Log.w(TAG, "stream HTTP ${res.code}")
+                    return@withContext null
+                }
+                val source = res.body?.source() ?: return@withContext null
+                while (true) {
+                    val line = source.readUtf8Line() ?: break
+                    if (!line.startsWith("data:")) continue
+                    val json = runCatching { JSONObject(line.substring(5).trim()) }.getOrNull() ?: continue
+                    if (json.optBoolean("done")) {
+                        val r = json.optString("reply").takeIf { it.isNotBlank() }
+                        if (r != null) finalReply = r
+                        if (json.has("ok") && !json.optBoolean("ok", true) && acc.isBlank()) break
+                        break
+                    }
+                    val say = json.optString("say")
+                    val audio = json.optString("audioBase64")
+                    if (say.isNotBlank()) {
+                        acc = if (acc.isBlank()) say else "$acc $say"
+                        gotAny = true
+                        withContext(Dispatchers.Main.immediate) { onPartial(acc) }
+                    }
+                    if (audio.isNotBlank()) {
+                        gotAny = true
+                        if (speakAudio) playVoiceBlocking(context, audio)
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "stream read failed: ${e.javaClass.simpleName}")
+        }
+        val out = finalReply ?: acc.takeIf { it.isNotBlank() }
+        if (out != null && gotAny) withContext(Dispatchers.Main.immediate) { onPartial(out) }
+        out
+    }
+
     /** One frame + the words → 구름이's answer and her own voice (free, no Gemini quota). */
-    private suspend fun askGrumTurn(context: Context, question: String, jpeg: ByteArray): Answer? =
+    private suspend fun askGrumTurn(context: Context, question: String, jpeg: ByteArray?, history: List<Line>): Answer? =
         withContext(Dispatchers.IO) {
             val (base, key) = endpoint(context) ?: return@withContext null
-            val body = JSONObject()
-                .put("text", question)
-                .put("imageBase64", "data:image/jpeg;base64," + Base64.getEncoder().encodeToString(jpeg))
-                .put("mimeType", "image/jpeg")
+            val body = requestBody(question, jpeg, history)
             val request = Request.Builder()
                 .url(base + "/glasses/live/grum-turn")
                 .header("Authorization", "Bearer $key")
@@ -277,27 +732,41 @@ object GrumEye {
         }
 
     /** The plain OpenAI-compatible route (the same key), when the one-turn window does not answer. */
-    private suspend fun askChatCompletions(context: Context, question: String, jpeg: ByteArray): String? =
+    private suspend fun askChatCompletions(context: Context, question: String, jpeg: ByteArray?, history: List<Line>): String? =
         withContext(Dispatchers.IO) {
-            val file = eyeCacheDir(context).resolve("eye_question.jpg")
+            val messages = ArrayList<Map<String, String>>()
+            messages.add(
+                mapOf(
+                    "role" to "system",
+                    "content" to "너는 구름이야. 안경으로 본 장면을 정확하게 보고, 글씨·수식·보기(①②③④)는 그대로 읽고 " +
+                        "문제면 핵심 공식·풀이·정답을 짧게 말해 줘. 확실하지 않으면 추측하지 마.",
+                ),
+            )
+            history.takeLast(HISTORY_MAX).forEach { line ->
+                messages.add(mapOf("role" to if (line.fromUser) "user" else "assistant", "content" to line.text))
+            }
+            messages.add(mapOf("role" to "user", "content" to question))
+            val paths = if (jpeg != null) {
+                runCatching {
+                    val file = eyeCacheDir(context).resolve("eye_question.jpg")
+                    file.writeBytes(jpeg)
+                    listOf(file.absolutePath)
+                }.getOrDefault(emptyList())
+            } else emptyList()
             runCatching {
-                file.writeBytes(jpeg)
                 RemoteOpenAiClient.chatCompletion(
                     context = context,
-                    messages = listOf(
-                        mapOf("role" to "system", "content" to "너는 구름이야. 안경으로 본 장면을 두 문장 안으로 짧게 알려 줘."),
-                        mapOf("role" to "user", "content" to question),
-                    ),
-                    maxTokens = 300,
-                    temperature = 0.4,
-                    imagePaths = listOf(file.absolutePath),
+                    messages = messages,
+                    maxTokens = 220,
+                    temperature = 0.3,
+                    imagePaths = paths,
                 )
             }.onFailure { Log.w(TAG, "chat completions failed: ${it.javaClass.simpleName}") }.getOrNull()
         }
 
-    /** Writes the line into 구름이's notes through the glasses tool; false when the server did not take it. */
-    private suspend fun saveNote(context: Context, title: String, body: String): Boolean = withContext(Dispatchers.IO) {
-        val args = JSONObject().put("title", title).put("body", body).put("folder", GrumEyeScript.MEMORY_FOLDER)
+    /** Writes one line into 구름이's notes through the glasses tool; false when the server did not take it. */
+    private suspend fun saveNote(context: Context, title: String, body: String, folder: String): Boolean = withContext(Dispatchers.IO) {
+        val args = JSONObject().put("title", title).put("body", body).put("folder", folder)
         val result = runCatching { GrumLive.runTool(context, "add_note", args) }.getOrNull()
             ?: return@withContext false
         val ok = result.optBoolean("ok", false) && result.optString("error").isEmpty()
@@ -305,34 +774,76 @@ object GrumEye {
         ok
     }
 
-    /** The note is never lost: one line per look in the app's own files. */
-    private fun keepOnPhone(context: Context, title: String, body: String) {
+    /** The note is never lost: one line per note in the app's own files. */
+    private fun keepOnPhone(context: Context, fileName: String, title: String, body: String) {
         runCatching {
             val line = JSONObject()
                 .put("at", System.currentTimeMillis())
                 .put("title", title)
                 .put("body", body)
                 .toString()
-            File(context.filesDir, LOCAL_MEMORY_FILE).appendText(line + "\n")
-        }.onFailure { Log.w(TAG, "local memory write failed: ${it.javaClass.simpleName}") }
+            File(context.filesDir, fileName).appendText(line + "\n")
+        }.onFailure { Log.w(TAG, "local write failed: ${it.javaClass.simpleName}") }
+    }
+
+    // ---- what the other tabs ask of the eye ----------------------------------------------------------------
+
+    /** Text-only turn for the chat tab: same free window, same voice, recent lines as `history`. */
+    suspend fun askText(context: Context, text: String, history: List<Pair<Boolean, String>>): String {
+        val lines = history.map { Line(fromUser = it.first, text = it.second) }
+        return askStreamingOrFallback(context, text, jpeg = null, history = lines, speakAudio = false) { }
+    }
+
+    /** 단답카드 오답: keeps the problem and what 구름이 said in her notes (folder "단답카드 오답"), phone copy if off. */
+    fun saveWrongNote(context: Context, answer: String, asked: String? = null) {
+        val app = context.applicationContext
+        val body = answer.trim()
+        if (body.isEmpty()) return
+        scope.launch {
+            val title = GrumEyeScript.memoryTitle(stampNow()).replace("구름이 눈", "단답카드 오답")
+            val full = if (asked.isNullOrBlank()) body else "문제: ${asked.trim()}\n풀이·정답: $body"
+            val kept = runCatching { saveNote(app, title, full, GrumEyeScript.WRONG_FOLDER) }.getOrDefault(false)
+            if (!kept) keepOnPhone(app, LOCAL_MEMORY_FILE, title, full)
+            val label = if (kept) title else "$title (폰에 남김)"
+            _state.value = _state.value.copy(savedTitle = label, canSaveWrong = false)
+            prefs(app).edit().putString(KEY_LAST_SAVED, label).apply()
+            Toast.makeText(app, "오답 메모에 남겼어요" + if (kept) "" else " (폰에)", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    /** 빠른 보컬·악상 메모: saved locally at once, and into 구름이's notes (folder "보컬·악상 메모") when online. */
+    fun quickMemo(context: Context, text: String, kind: String = "악상"): Boolean {
+        val app = context.applicationContext
+        val clean = text.trim()
+        if (clean.isEmpty()) return false
+        val title = GrumEyeScript.memoTitle(kind, stampNow())
+        keepOnPhone(app, GrumMemo.FILE, title, clean)
+        GrumMemo.load(app)
+        scope.launch {
+            val kept = runCatching { saveNote(app, title, clean, GrumEyeScript.MEMO_FOLDER) }.getOrDefault(false)
+            if (!kept) keepOnPhone(app, LOCAL_MEMORY_FILE, title, clean)
+            Log.i(TAG, "quick memo saved online=$kept")
+        }
+        return true
     }
 
     // ---- voice ---------------------------------------------------------------------------------------------
 
     /** 구름이's own recorded voice when the server sent one, the phone's speech otherwise. */
-    private suspend fun speak(context: Context, reply: String, answer: Answer?) {
-        val audio = answer?.audioBase64
-        if (!audio.isNullOrBlank() && playVoice(context, audio)) return
-        speakWithTts(context, GrumEyeScript.forSpeech(reply))
+    private suspend fun speakAnswer(context: Context, answer: Answer) {
+        val audio = answer.audioBase64
+        if (!audio.isNullOrBlank() && playVoiceBlocking(context, audio)) return
+        speakWithTts(context, GrumEyeScript.forSpeech(answer.reply))
     }
 
-    private suspend fun playVoice(context: Context, audioBase64: String): Boolean =
+    /** Plays one mp3 piece and waits until it finishes (so streaming pieces never overlap). */
+    private suspend fun playVoiceBlocking(context: Context, audioBase64: String): Boolean =
         withContext(Dispatchers.IO) {
             runCatching {
-                val file = eyeCacheDir(context).resolve("last_voice.mp3")
+                val file = eyeCacheDir(context).resolve("voice_${System.currentTimeMillis() % 100000}.mp3")
                 file.writeBytes(Base64.getDecoder().decode(audioBase64))
-                voicePlayer?.let { runCatching { it.release() } }
                 val player = MediaPlayer()
+                val latch = CountDownLatch(1)
                 player.setAudioAttributes(
                     AudioAttributes.Builder()
                         .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -342,16 +853,19 @@ object GrumEye {
                 player.setDataSource(file.absolutePath)
                 player.setOnCompletionListener { done ->
                     runCatching { done.release() }
-                    if (voicePlayer === done) voicePlayer = null
+                    latch.countDown()
                 }
                 player.setOnErrorListener { failed, _, _ ->
                     runCatching { failed.release() }
-                    if (voicePlayer === failed) voicePlayer = null
+                    latch.countDown()
                     true
                 }
+                voicePlayer = player
                 player.prepare()
                 player.start()
-                voicePlayer = player
+                latch.await(30, TimeUnit.SECONDS)
+                runCatching { file.delete() }
+                if (voicePlayer === player) voicePlayer = null
                 true
             }.onFailure { Log.w(TAG, "voice playback failed: ${it.javaClass.simpleName}") }.getOrDefault(false)
         }
@@ -385,6 +899,50 @@ object GrumEye {
     }
 
     // ---- small helpers -------------------------------------------------------------------------------------
+
+    /** Why a look cannot start now, in the owner's words, or null when it can. */
+    private fun blockedReason(context: Context): String? {
+        val connected = runCatching { BleOperateManager.getInstance().isConnected }.getOrDefault(false)
+        if (!connected) return "안경을 먼저 연결해 주세요."
+        if (runCatching { DeviceProfileStore.selectedClass(context) }.getOrNull() != DeviceClass.HEY_CYAN) {
+            return "지금 안경에서는 사진을 가져올 수 없어요."
+        }
+        if (endpoint(context) == null) return "구름 서버 열쇠가 없어요 · 구름 서버 설정에서 한 번 넣어 주세요."
+        if (GrumAiMode.choice(context) != GrumAiChoice.GRUM) return "AI를 '구름이'로 고르면 눈으로 봐요."
+        return null
+    }
+
+    /** One fresh frame from the glasses, kept under the app's cache (shrunk for a fast upload, text kept legible). */
+    private suspend fun capture(context: Context): ByteArray = withContext(Dispatchers.IO) {
+        val photo = GlassesAiPhotoCapture(context).capture(quality = ImageThumbnailQuality.CLEARER.sdkValue)
+        if (photo.jpeg.isEmpty()) throw IllegalStateException("사진이 비어 있어요")
+        val small = shrink(photo.jpeg)
+        if (small.size > MAX_IMAGE_BYTES) throw IllegalStateException("사진이 너무 커요")
+        runCatching { eyeCacheDir(context).resolve("eye_${System.currentTimeMillis()}.jpg").writeBytes(small) }
+        small
+    }
+
+    /** Down to [MAX_EDGE] px on the long side and JPEG [JPEG_QUALITY]; never larger than the original. */
+    private fun shrink(jpeg: ByteArray): ByteArray = runCatching {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching jpeg
+        if (maxOf(bounds.outWidth, bounds.outHeight) <= MAX_EDGE && jpeg.size <= 600_000) return@runCatching jpeg
+        var sample = 1
+        while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= MAX_EDGE) sample *= 2
+        val decoded = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size, BitmapFactory.Options().apply { inSampleSize = sample })
+            ?: return@runCatching jpeg
+        val scale = minOf(1f, MAX_EDGE.toFloat() / maxOf(decoded.width, decoded.height).coerceAtLeast(1))
+        val out = if (scale < 0.95f) {
+            Bitmap.createScaledBitmap(decoded, (decoded.width * scale).toInt().coerceAtLeast(1), (decoded.height * scale).toInt().coerceAtLeast(1), true)
+        } else decoded
+        val baos = ByteArrayOutputStream()
+        out.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, baos)
+        if (out !== decoded) out.recycle()
+        decoded.recycle()
+        val res = baos.toByteArray()
+        if (res.isNotEmpty() && res.size < jpeg.size) res else jpeg
+    }.getOrDefault(jpeg)
 
     private fun stage(text: String) {
         _state.value = _state.value.copy(stage = text)

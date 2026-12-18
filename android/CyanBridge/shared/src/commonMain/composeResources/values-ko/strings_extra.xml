@@ -467,7 +467,7 @@
     <string name="settings_voice_filter_unfiltered">Tasker나 휴대전화 어시스턴트로 보내는 질문은 확인하지 않습니다.</string>
     <string name="settings_voice_filter">내 목소리에만 답하기</string>
     <string name="voice_enroll_agree_record">동의하고 녹음</string>
-    <string name="voice_enroll_title">CyanBridge에 내 목소리 알려주기</string>
+    <string name="voice_enroll_title">구름이에게 내 목소리 알려주기</string>
     <string name="voice_enroll_desc">짧은 문장 세 개를 말하면 CyanBridge가 내 목소리에만 답합니다.</string>
     <string name="voice_enroll_privacy">음성 프로필은 생체 정보입니다. 이 휴대폰에만 저장되며 설정에서 삭제할 수 있습니다.</string>
     <string name="voice_enroll_mic_grant">마이크 허용</string>

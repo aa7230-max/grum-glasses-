@@ -3,9 +3,11 @@
 규칙은 `CLAUDE.md`. 새 기록은 **최근 기록** 맨 위에 날짜·시간과 함께 추가하고, 오래된 기록은 그대로 아래로 내려 주세요.
 자세한 변경 내역은 `GRUM_FORK.md`.
 
-## 지금 상태 (2026-12-18 12:2x)
+## 지금 상태 (2026-12-18 13:xx)
 
-- 앱: 구름 안경 `com.seacat.grumeyes` 1.0.7 (versionCode 8, main), 예전 "구름 글라스"(`com.seacat.grumglasses`)와는 별도 앱.
+- 앱: 구름 안경 `com.seacat.grumeyes` 1.0.8 (versionCode 9, main), 예전 "구름 글라스"(`com.seacat.grumglasses`)와는 별도 앱.
+- **1.0.8 앱 구조**: 7칸 — 홈 · 녹음메모 · 카메라(영상 자료 확인) · 채팅 · 서버 · 음향 · 앱. CyanBridge 온보딩·플러그인 탭 없음.
+  자세한 내용은 `GRUM_FORK.md` 1.0.8 및 최근 기록.
 - **1.0.7 인증 수정**: 1.0.6 실기기 로그 `server-error:TOKEN_REJECTED`의 원인은 **게스트 세션이 없는 지역(alt) 호스트**였다.
   `HeyCyanServerAuthClient(globalRegion = true)` 기본값이 `baseUrlFor(true)`로 `hwapi1.qcwxwire.com/glasses/`를 골랐고,
   그 호스트는 토큰 없는 `getGlassesKey`에도 `{"retCode":401,"message":"Not logged in yet or token has expired"}`를 준다
@@ -47,6 +49,21 @@
 - 같은 안경에 앱 둘(HeyCyan·예전 구름 글라스·구름 안경)이 붙으면 서로 끊는다.
 
 ## 최근 기록
+
+### 2026-12-18 13:xx · 피클 · 1.0.8 — 7칸 구조, 눈 연속대화·문제풀이·스트리밍 빠른 답, 음향/EQ, 헤이 구름, 단답카드 퀴즈
+- 승룡님 지시를 그대로 반영: "계속 보면서 대화… 문제도 풀고 분석… 답변은 빨라야", "헤이 구름 부르면 응답",
+  "음향 이퀄라이저 각 밴드 손으로 조절", "필요없는 기능 다 제거", 앱 구조 7칸 확정.
+- 신규: `grum/GrumAudio.kt`(볼륨·5밴드 Equalizer·Virtualizer·BassBoost·프리셋), `GrumWake.kt`(헤이 구름 호출어),
+  `GrumMemo.kt`(보컬·악상 메모), `GrumChat.kt`(실시간 채팅 로그·텍스트 전송), `GrumQuiz.kt`(단답카드 134장 번들·음성 퀴즈),
+  `shared/ui/grum/GrumTabs.kt`(6개 탭 UI). 재작성: `GrumEye.kt`(연속 대화·재촬영·history·SSE 스트리밍·문제 풀이·오답 메모·사진 축소),
+  `GrumEyeScript.kt`(VISION_RULE·PROBLEM_RULE·followUp·wantsLookAgain·endsTalk·isWakeWord·quizAnswerMatches),
+  `GrumGlassesHome.kt`(7탭 셸·홈).
+- 제거/숨김: 하단 플러그인(Tasker) 탭(`CyanBridgeBottomBar`), CyanBridge 5단계 온보딩(WELCOME 미진입), 배터리 안내·설치 설문·라이브 팁 자동 표시.
+- 인증(`HeyCyanServerAuth*`·`HeyCyanOfflineAuth*`) 무수정.
+- 검증: `work/jvmcheck/run108.sh`(13건 통과), `work/jvmcheck/run108stub.sh`(grum/*.kt 6파일 스텁 컴파일 OK). CI 빌드로 최종 확인.
+- 실기기에서 확인할 것: 연속 대화(재촬영·역할·'그만'·침묵 종료), 스트리밍 첫소리 지연, 문제 풀이 정확도, 헤이 구름 호출,
+  이퀄라이저/Virtualizer/BassBoost가 이 폰에서 열리는지, 단답카드 퀴즈 TTS.
+
 
 ### 2026-12-18 12:2x · 피클 · 1.0.7 — 인증 401 원인 규명(alt 호스트) + 상세 로깅 + 게스트 폴백
 - **왜**: 승룡님 실기기 `M08T_E158` 로그가 `server-gate: challenge:16B` → `server-error:TOKEN_REJECTED` →
