@@ -1,8 +1,16 @@
 package com.fersaiyan.cyanbridge.grum
 
+import android.Manifest
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Bundle
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
 import android.util.Log
 import com.fersaiyan.cyanbridge.ai.questions.AssistantSpeaker
+import com.fersaiyan.cyanbridge.shared.eye.GrumEyeScript
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -46,10 +54,13 @@ object GrumQuiz {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var job: Job? = null
+    private var listenJob: Job? = null
     private var order: List<Card> = emptyList()
     private var speaker: AssistantSpeaker? = null
+    private var recognizer: SpeechRecognizer? = null
 
     @Volatile private var skip = false
+    @Volatile private var stopped = false
 
     /** Starts a round of [count] cards in random order; [subject] narrows to one part when given. */
     fun start(context: Context, count: Int = 10, subject: String? = null) {
@@ -59,15 +70,22 @@ object GrumQuiz {
         order = pool.shuffled().take(count)
         if (order.isEmpty()) return
         skip = false
+        stopped = false
         _state.value = QuizState(active = true, total = order.size, stage = "퀴즈를 준비하는 중…")
         job = scope.launch {
             try {
                 runQuiz(app)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.w(TAG, "quiz failed: ${e.javaClass.simpleName}")
                 _state.value = _state.value.copy(active = false, stage = "퀴즈를 멈췄어요.")
+            } finally {
+                stopListening()
             }
         }
+        // 말로 "멈춰 / 그만 / 정지 / 끝 / 스톱" 하면 문제를 읽는 중이든 생각할 시간이든 바로 멈춰요.
+        listenJob = scope.launch { listenForStop(app) }
     }
 
     /** 정답 보기 / 듣기: skips the thinking pause and reads the answer now. */
@@ -80,12 +98,21 @@ object GrumQuiz {
         if (_state.value.active) skip = true
     }
 
-    /** 멈추기. */
+    /** 멈추기: stops the quiz and its speech at once, even in the middle of a sentence. */
     fun stop(context: Context) {
         skip = true
+        stopped = true
+        runCatching { speaker?.stopSpeaking() }
         job?.cancel()
         job = null
-        _state.value = _state.value.copy(active = false, stage = "")
+        stopListening()
+        _state.value = _state.value.copy(active = false, revealed = false, stage = "퀴즈를 멈췄어요.")
+    }
+
+    private fun stopListening() {
+        listenJob?.cancel()
+        listenJob = null
+        runCatching { recognizer?.cancel() }
     }
 
     private suspend fun runQuiz(app: Context) {
@@ -133,6 +160,104 @@ object GrumQuiz {
         if (_state.value.active) {
             _state.value = _state.value.copy(active = false, stage = "퀴즈 끝 · $done 문제 봤어요")
             _state.value = _state.value.copy(revealed = false)
+        }
+        stopListening()
+    }
+
+    /** One short microphone window while the quiz runs: true when the owner said a stop word. */
+    private suspend fun listenForStop(app: Context) {
+        if (app.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return
+        if (!SpeechRecognizer.isRecognitionAvailable(app)) return
+        while (scope.isActive && !stopped && _state.value.active) {
+            val asked = listenOnce(app)
+            if (asked) {
+                stop(app)
+                return
+            }
+            delay(120)
+        }
+    }
+
+    private suspend fun listenOnce(app: Context): Boolean = suspendCancellableCoroutine { cont ->
+        var rec = recognizer
+        if (rec == null) {
+            rec = runCatching { SpeechRecognizer.createSpeechRecognizer(app) }.getOrNull()
+            recognizer = rec
+        }
+        if (rec == null) {
+            if (cont.isActive) cont.resume(false)
+            return@suspendCancellableCoroutine
+        }
+        var done = false
+        var timeoutJob: Job? = null
+        fun finish(value: Boolean) {
+            if (done) return
+            done = true
+            timeoutJob?.cancel()
+            if (cont.isActive) cont.resume(value)
+        }
+        fun check(texts: List<String>?) {
+            val first = texts?.firstOrNull()?.trim().orEmpty()
+            if (first.isEmpty()) return
+            // Only a short spoken command stops the quiz (a card being read aloud must not stop it).
+            if (GrumEyeScript.isStopCommand(first) && GrumEyeScript.normalize(first).length <= 14) {
+                runCatching { rec?.cancel() }
+                finish(true)
+            }
+        }
+        timeoutJob = scope.launch {
+            delay(2_600L)
+            if (!done) {
+                runCatching { rec?.cancel() }
+                finish(false)
+            }
+        }
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ko-KR")
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 900L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 700L)
+        }
+        runCatching {
+            rec.setRecognitionListener(object : RecognitionListener {
+                override fun onReadyForSpeech(params: Bundle?) {}
+                override fun onBeginningOfSpeech() {}
+                override fun onRmsChanged(rmsdB: Float) {}
+                override fun onBufferReceived(buffer: ByteArray?) {}
+                override fun onEndOfSpeech() {}
+                override fun onEvent(eventType: Int, params: Bundle?) {}
+
+                override fun onPartialResults(partialResults: Bundle?) {
+                    check(partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION))
+                }
+
+                override fun onResults(results: Bundle?) {
+                    val texts = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                    val first = texts?.firstOrNull().orEmpty()
+                    if (GrumEyeScript.isStopCommand(first) && GrumEyeScript.normalize(first).length <= 14) {
+                        finish(true)
+                    } else {
+                        finish(false)
+                    }
+                }
+
+                override fun onError(error: Int) {
+                    if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) {
+                        runCatching { rec?.cancel() }
+                    }
+                    finish(false)
+                }
+            })
+            rec.startListening(intent)
+        }.onFailure {
+            Log.w(TAG, "quiz stop listener failed: ${it.javaClass.simpleName}")
+            finish(false)
+        }
+        cont.invokeOnCancellation {
+            timeoutJob?.cancel()
+            runCatching { rec?.cancel() }
         }
     }
 

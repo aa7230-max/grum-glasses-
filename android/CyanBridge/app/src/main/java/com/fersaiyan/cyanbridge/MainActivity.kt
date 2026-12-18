@@ -13,7 +13,6 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import androidx.localbroadcastmanager.content.LocalBroadcastManager
-import com.fersaiyan.cyanbridge.ui.VersionUpdateChecker
 import com.fersaiyan.cyanbridge.ui.OfficialHeyCyanWarningDialog
 import com.fersaiyan.cyanbridge.localagent.LocalAgentController
 import com.fersaiyan.cyanbridge.localagent.LocalAgentIntents
@@ -149,7 +148,6 @@ import com.fersaiyan.cyanbridge.ui.main.NativePluginShortcutController
 import com.fersaiyan.cyanbridge.ui.main.TaskerCommandHandler
 import com.fersaiyan.cyanbridge.ui.appearance.AppearancePreferences
 import com.fersaiyan.cyanbridge.ui.appearance.rememberAppearanceSettings
-import com.fersaiyan.cyanbridge.shared.ui.CyanBridgeApp
 import com.fersaiyan.cyanbridge.ui.theme.CyanBridgeTheme
 import com.meta.wearable.dat.core.Wearables
 import com.fersaiyan.cyanbridge.ai.questions.ExternalAssistantHandoff
@@ -822,8 +820,21 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    /** Grum fork: false shows the 구름 안경 home; true shows CyanBridge's original dashboard ("엔진 설정"). */
+    /** Grum fork: false shows the 구름 안경 home; true shows 구름 안경's own diagnostics & connection settings. */
     private var showEngineDashboard by mutableStateOf(false)
+
+    /** 구름 안경 진단 · 연결 설정: the glasses' firmware/hardware strings read on demand. */
+    private var grumEngineHardware by mutableStateOf<String?>(null)
+    private var grumEngineFirmware by mutableStateOf<String?>(null)
+    private var grumEngineWifiFirmware by mutableStateOf<String?>(null)
+    private var grumEngineReading by mutableStateOf(false)
+    private var grumEngineNote by mutableStateOf<String?>(null)
+
+    /** 구름이랑 라이브: the full-screen live eye talk (same flow as the 구름 app's full-screen live). */
+    private var grumLiveFullscreen by mutableStateOf(false)
+
+    /** One pending automatic album import (the glasses button took a photo/video). */
+    private var grumAutoSyncJob: Job? = null
 
     // ---- 구름 안경 home: the three AI chips and the real link state (owner 2026-12-13) -------------------------
 
@@ -913,7 +924,7 @@ class MainActivity : AppCompatActivity() {
                 } else if (grumConnecting && System.currentTimeMillis() - grumConnectingSinceMs > 22_000L) {
                     // The attempt is over; saying "연결하는 중" any longer would be a lie.
                     grumConnecting = false
-                    grumLinkNote = "안경에 붙지 못했어요. HeyCyan 앱을 종료하고 다시 시도해 주세요."
+                    grumLinkNote = "안경에 붙지 못했어요. 안경 전원을 껐다 켜고 다시 시도해 주세요."
                 }
                 delay(2_000L)
             }
@@ -990,12 +1001,132 @@ class MainActivity : AppCompatActivity() {
             GlassesDashboardAction.Scan -> scanForGrumGlasses()
             GlassesDashboardAction.Reconnect -> reconnectGrumGlasses()
             GlassesDashboardAction.StartGeminiLive -> {
-                // The chip decides which AI Live talks to (구름이 token, or Gemini straight through the relay).
-                com.fersaiyan.cyanbridge.grum.GrumAiMode.apply(this)
-                handleDashboardAction(action)
+                if (grumAiChoice == com.fersaiyan.cyanbridge.shared.ai.GrumAiChoice.GRUM) {
+                    // 구름이랑 라이브: 구름 본 앱과 같은 실시간 시야 대화를 풀스크린으로 연다.
+                    ensureGrumMicThen {
+                        grumLiveFullscreen = true
+                        com.fersaiyan.cyanbridge.grum.GrumEye.startConversation(this)
+                    }
+                } else {
+                    // The chip decides which AI Live talks to (구름이 token, or Gemini straight through the relay).
+                    com.fersaiyan.cyanbridge.grum.GrumAiMode.apply(this)
+                    handleDashboardAction(action)
+                }
+            }
+            GlassesDashboardAction.ToggleVideo -> {
+                val start = !dashboardState.isVideoRecording
+                Toast.makeText(this, if (start) "안경으로 영상 녹화를 시작해요" else "영상 녹화를 멈춰요", Toast.LENGTH_SHORT).show()
+                updateDashboardState { it.copy(isVideoRecording = start) }
+                recordingControls.controlVideoRecording(start)
+                if (!start) scheduleGrumAutoImport("video_stopped", delayMs = 2_500L)
+            }
+            GlassesDashboardAction.StartSync -> startGrumMediaImport(userAsked = true)
+            GlassesDashboardAction.StopSync -> {
+                cancelDataDownloadAttempt("사용자가 멈춤", showToast = false)
+                Toast.makeText(this, "가져오기를 멈췄어요", Toast.LENGTH_SHORT).show()
             }
             else -> handleDashboardAction(action)
         }
+    }
+
+    /** 구름 안경: bring the glasses' photos/videos to the album. [userAsked] = the camera tab's button. */
+    private fun startGrumMediaImport(userAsked: Boolean) {
+        if (!isHeyCyanSelected()) return
+        if (mediaSync.downloadInProgress || mediaSync.downloadAttemptJob?.isActive == true) return
+        val transportReady = hasBluetooth(this) &&
+            com.fersaiyan.cyanbridge.ui.hasWifiP2pPermission(this)
+        if (!transportReady) {
+            if (userAsked) ensureGlassesTransportPermissions("안경 사진·영상 가져오기") { startGrumMediaImport(true) }
+            return
+        }
+        if (!BleOperateManager.getInstance().isConnected) {
+            if (userAsked) Toast.makeText(this, "안경을 먼저 연결해 주세요", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (!userAsked) {
+            val battery = dashboardState.batteryPercent
+            if (dashboardState.showBattery && battery != null && battery <= 15) return
+            Toast.makeText(this, "안경에 새 사진·영상이 있어요. 바로 가져올게요", Toast.LENGTH_SHORT).show()
+        }
+        mediaSync.startSavedFlowOr { startDataDownload(GlassesSyncFlow.CUSTOM) }
+    }
+
+    /**
+     * 구름 안경: the glasses' own photo/video button was pressed (or a recording just ended).
+     * Bring the new media into the album by itself once the link is quiet for a moment.
+     */
+    private fun scheduleGrumAutoImport(reason: String, delayMs: Long = 1_500L) {
+        if (!isHeyCyanSelected()) return
+        grumAutoSyncJob?.cancel()
+        grumAutoSyncJob = grumLinkScope.launch {
+            delay(delayMs)
+            if (!BleOperateManager.getInstance().isConnected) return@launch
+            if (mediaSync.downloadInProgress || mediaSync.downloadAttemptJob?.isActive == true) return@launch
+            if (com.fersaiyan.cyanbridge.glasses.HeyCyanPhotoCapture.isActive()) return@launch
+            if (com.fersaiyan.cyanbridge.glasses.GlassesPhotoCapture.currentDevice() != null) return@launch
+            val session = GlassesSessionCoordinator.currentSession()
+            if (session != null && session != GlassesSession.MEDIA_SYNC) return@launch
+            if (com.fersaiyan.cyanbridge.grum.GrumEye.isTalking()) {
+                // Let 구름이 finish her look first, then bring the photo in.
+                scheduleGrumAutoImport(reason, delayMs = 3_000L)
+                return@launch
+            }
+            Log.i("GrumAutoImport", "auto import for $reason")
+            startGrumMediaImport(userAsked = false)
+        }
+    }
+
+    /** Open 구름 안경's own diagnostics & connection settings (never the old CyanBridge dashboard). */
+    private fun openGrumEngineSettings() {
+        showEngineDashboard = true
+        refreshGrumEngineInfo()
+    }
+
+    private fun refreshGrumEngineInfo() {
+        if (grumEngineReading) return
+        grumEngineReading = true
+        grumEngineNote = null
+        grumLinkScope.launch {
+            val info = runCatching { com.fersaiyan.cyanbridge.glasses.GlassesDeviceInfoReader.readGlassesDeviceInfo() }.getOrNull()
+            grumEngineHardware = info?.hardwareVersion?.trim()?.takeIf { it.isNotEmpty() }
+            grumEngineFirmware = info?.firmwareVersion?.trim()?.takeIf { it.isNotEmpty() }
+            grumEngineWifiFirmware = info?.wifiFirmwareVersion?.trim()?.takeIf { it.isNotEmpty() }
+            grumEngineNote = if (info == null) "안경 정보를 읽지 못했어요. 연결을 확인하고 다시 시도해 주세요." else null
+            grumEngineReading = false
+        }
+    }
+
+    private fun grumEngineUi(): com.fersaiyan.cyanbridge.shared.ui.grum.GrumEngineUi {
+        val link = grumLinkUi()
+        val connected = link.status == com.fersaiyan.cyanbridge.shared.ui.grum.GrumLinkStatus.CONNECTED
+        val address = runCatching { DeviceProfileStore.loadLastSelected(this)?.macAddress }.getOrNull()
+            ?: runCatching { com.oudmon.ble.base.bluetooth.DeviceManager.getInstance().deviceAddress }.getOrNull()
+        return com.fersaiyan.cyanbridge.shared.ui.grum.GrumEngineUi(
+            connected = connected,
+            connecting = grumConnecting || link.status == com.fersaiyan.cyanbridge.shared.ui.grum.GrumLinkStatus.CONNECTING,
+            scanning = grumScanning || link.status == com.fersaiyan.cyanbridge.shared.ui.grum.GrumLinkStatus.SCANNING,
+            deviceName = grumDeviceName ?: link.deviceName,
+            deviceAddress = address?.takeIf { it.isNotBlank() },
+            batteryPercent = dashboardState.batteryPercent.takeIf { dashboardState.showBattery },
+            sdkConnected = grumSdkConnected,
+            note = link.note ?: grumLinkNote,
+            appVersion = BuildConfig.VERSION_NAME,
+            serverUrl = runCatching { RemoteOpenAiPrefs.getBaseUrl(this) }.getOrDefault(""),
+            serverKeySaved = runCatching { RemoteOpenAiPrefs.getApiKey(this).isNotBlank() }.getOrDefault(false),
+            hardwareVersion = grumEngineHardware,
+            firmwareVersion = grumEngineFirmware,
+            wifiFirmwareVersion = grumEngineWifiFirmware,
+            readingInfo = grumEngineReading,
+            infoNote = grumEngineNote,
+        )
+    }
+
+    private fun disconnectGrumGlasses() {
+        AutoPairManager.setAutoReconnectSuppressed(true, reason = "grum_engine_reset")
+        runCatching { BleOperateManager.getInstance().disconnect() }
+        grumConnecting = false
+        grumLinkNote = "연결을 끊었어요. 다시 연결을 누르면 안경을 다시 찾아요."
+        Toast.makeText(this, "안경 연결을 끊었어요", Toast.LENGTH_SHORT).show()
     }
 
     /** The seven tabs' actions: 구름이 눈, 헤이 구름, 음향, 녹음메모, 채팅, 단답카드, 우리 앱. */
@@ -1015,7 +1146,7 @@ class MainActivity : AppCompatActivity() {
             onWake = { on -> ensureGrumMicThen { com.fersaiyan.cyanbridge.grum.GrumWake.setEnabled(this, on) } },
             onAiChoice = ::chooseGrumAi,
             onOpenApp = ::openGrumApp,
-            onOpenEngine = { showEngineDashboard = true },
+            onOpenEngine = { openGrumEngineSettings() },
             onOpenServer = { startActivity(com.fersaiyan.cyanbridge.ui.nav.AppRoute.GRUM_SERVER.intent(this)) },
             onOpenGallery = { startActivity(com.fersaiyan.cyanbridge.ui.nav.AppRoute.SYNCED_MEDIA.intent(this)) },
             onMusic = { control -> com.fersaiyan.cyanbridge.grum.GrumMusic.handle(this, control) },
@@ -1056,9 +1187,29 @@ class MainActivity : AppCompatActivity() {
             })
     }
 
-    /** The glasses screen under the back stack: the 구름 안경 home, or the engine's dashboard. */
+    /** The glasses screen under the back stack: the 구름 안경 home, 구름이랑 라이브, or the diagnostics screen. */
     @Composable
     private fun GlassesRoot(appearance: AppearanceSettings) {
+        if (grumLiveFullscreen) {
+            androidx.activity.compose.BackHandler {
+                if (grumEyeState.conversation) com.fersaiyan.cyanbridge.grum.GrumEye.stopConversation(this)
+                grumLiveFullscreen = false
+            }
+            com.fersaiyan.cyanbridge.shared.ui.grum.GrumLiveScreen(
+                eye = grumEyeState.toUi(),
+                link = grumLinkUi(),
+                onStop = {
+                    com.fersaiyan.cyanbridge.grum.GrumEye.stopConversation(this)
+                    grumLiveFullscreen = false
+                },
+                onClose = {
+                    if (grumEyeState.conversation) com.fersaiyan.cyanbridge.grum.GrumEye.stopConversation(this)
+                    grumLiveFullscreen = false
+                },
+            )
+            GlassesRootDialogs()
+            return
+        }
         if (!showEngineDashboard) {
             com.fersaiyan.cyanbridge.shared.ui.grum.GrumGlassesHome(
                 state = dashboardState,
@@ -1111,41 +1262,14 @@ class MainActivity : AppCompatActivity() {
             return
         }
         androidx.activity.compose.BackHandler { showEngineDashboard = false }
-        CyanBridgeApp(
-            dashboardState = dashboardState,
-            onDashboardAction = ::handleDashboardAction,
-            showSyncFlowPicker = showDownloadFlowPicker,
-            onSyncFlowPickerDismiss = { showDownloadFlowPicker = false },
-            onSyncFlowSelected = { flow ->
-                showDownloadFlowPicker = false
-                Log.i("DataDownload", "User selected sync flow: ${flow.label}")
-                startDataDownload(flow)
-            },
-            appearanceSettings = appearance,
-            hiddenDestinations = setOf(com.fersaiyan.cyanbridge.shared.navigation.AppDestination.PLUGINS),
-            onOpenDestination = ::navigateToDestination,
-            onSpeakText = { text -> questions.speaker.speak(text) }, // Accessible "Repeat answer" (speakVision would re-record it)
-            liveVideoSlot = {
-                GlassesLiveVideoSlot(
-                    dashboardState = dashboardState,
-                    eyevueLivePlayer = eyevueLivePlayer,
-                    tuneBudsLivePlayer = tuneBudsLivePlayer,
-                    heyCyanLivePlayer = heyCyanLivePlayer,
-                    eyevueLivePreviewManager = eyevueLivePreviewManager,
-                    tuneBudsLivePreviewManager = tuneBudsLivePreviewManager,
-                    livePreviewManager = livePreviewManager,
-                    eyevueMuted = eyevueLiveAudioMuted,
-                    onEyevueMuted = { muted ->
-                        eyevueLiveAudioMuted = muted
-                        eyevueLivePreviewManager?.setAudioMuted(muted)
-                    },
-                    tuneBudsMuted = tuneBudsLiveAudioMuted,
-                    onTuneBudsMuted = { muted ->
-                        tuneBudsLiveAudioMuted = muted
-                        tuneBudsLivePreviewManager?.setAudioMuted(muted)
-                    },
-                )
-            },
+        com.fersaiyan.cyanbridge.shared.ui.grum.GrumEngineScreen(
+            state = grumEngineUi(),
+            onBack = { showEngineDashboard = false },
+            onReconnect = { reconnectGrumGlasses() },
+            onScan = { scanForGrumGlasses() },
+            onDisconnect = { disconnectGrumGlasses() },
+            onReadInfo = { refreshGrumEngineInfo() },
+            onOpenServer = { startActivity(com.fersaiyan.cyanbridge.ui.nav.AppRoute.GRUM_SERVER.intent(this)) },
         )
         GlassesRootDialogs()
     }
@@ -1208,8 +1332,7 @@ class MainActivity : AppCompatActivity() {
         observeLivePreviewState()
         observeWifiAdbDebugState()
         logLargeDataHandlerMethodsOnce()
-        // Check for app updates
-        VersionUpdateChecker.checkForUpdates(this)
+        // 구름 안경: CyanBridge 원본 앱 업데이트(2.6.1) 팝업을 띄우지 않는다.
         // Load the glasses scan-name hints and refresh them from the website (~weekly).
         com.fersaiyan.cyanbridge.devices.GlassesCatalogClient.loadAndRefresh(this)
         com.fersaiyan.cyanbridge.localmodels.readiness.LocalModelReadinessMonitor.onAppOpened(this) // resume/prepare the model
@@ -2003,7 +2126,8 @@ class MainActivity : AppCompatActivity() {
                         Log.i("DeviceNotify", "Walking Aid consumed its requested photo-ready notification")
                         return
                     }
-                    questions.onHeyCyanPhotoReady(response.loadData)
+                    // 구름 안경: 안경의 사진 버튼으로 찍은 사진은 앨범으로 바로 가져온다 (옛 CyanBridge 질문 화면 없음).
+                    scheduleGrumAutoImport("glasses_photo_button")
                 }
 
                 //Glasses activate microphone / AI button
@@ -2037,9 +2161,9 @@ class MainActivity : AppCompatActivity() {
                 }
 
                 0x0c -> {
-                    //The glasses trigger a pause event, voice broadcast
-                    if (response.loadData[7].toInt() == 1) {
-                        //to do
+                    //The glasses trigger a pause event, voice broadcast — e.g. a recording ended from the button.
+                    if (response.loadData.size > 7 && response.loadData[7].toInt() == 1) {
+                        scheduleGrumAutoImport("glasses_media_event")
                     }
                 }
 

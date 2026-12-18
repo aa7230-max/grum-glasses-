@@ -59,7 +59,16 @@ internal class HeyCyanThumbnailReceiver(
                     val restart = current == null || current!!.aborted
                     val attemptNow = if (restart) newAttempt() else current!!.also { it.rearm() }
                     current = attemptNow
+                    if (number > 0) {
+                        // Give the glasses time to close the previous transfer and prepare the photo before
+                        // asking again: without this, a "count = 0" reply burned every attempt instantly.
+                        val backoff = if (restart) RESTART_DELAY_MS else RESUME_DELAY_MS
+                        Log.i(TAG, "retry backoff ${backoff}ms before attempt ${number + 1}")
+                        delay(backoff)
+                        check(valid()) { "Photo command ownership expired" }
+                    }
                     val startedAt = clock()
+                    val startedIndex = attemptNow.nextIndex
                     synchronized(lock) {
                         check(valid()) { "Photo command ownership expired" }
                         attempt = attemptNow
@@ -78,7 +87,14 @@ internal class HeyCyanThumbnailReceiver(
                         return bytes
                     }
                     Log.w(TAG, "attempt=${number + 1} stalled packets=${attemptNow.nextIndex}/${attemptNow.totalCount} bytes=${attemptNow.bytes.size()} aborted=${attemptNow.aborted}")
-                    if (bytes != null) current = null // Complete but undecodable: start over.
+                    if (bytes != null) {
+                        current = null // Complete but undecodable: start over.
+                    } else if (attemptNow.aborted) {
+                        current = null // Glasses ended their transfer session (count = 0): start over from packet 0.
+                    } else if (startedIndex > 0 && attemptNow.nextIndex == startedIndex) {
+                        // Nothing came at this index: the glasses may have dropped the session, so ask from 0.
+                        current = null
+                    }
                 }
                 error("Glasses thumbnail transfer stalled or returned an invalid image")
             }
@@ -237,9 +253,12 @@ internal class HeyCyanThumbnailReceiver(
     private companion object {
         const val TAG = "HeyCyanThumbnail"
         const val MAX_BYTES = 4 * 1024 * 1024
-        const val RESUME_ATTEMPTS = 4
+        const val RESUME_ATTEMPTS = 5
         /** Below the glasses' own 3 s transfer timeout, so a resume still finds their session open. */
         const val STALL_MS = 2_000L
+        /** Pause before resuming at the missing packet, and before restarting from packet 0. */
+        const val RESUME_DELAY_MS = 350L
+        const val RESTART_DELAY_MS = 600L
         const val HARD_CAP_BASE_MS = 3_000L
         const val PER_PACKET_CAP_MS = 600L
     }

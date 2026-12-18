@@ -425,7 +425,7 @@ private fun StatusCard(
                                 link.deviceName ?: state.deviceClassLabel,
                             ).joinToString(" · ")
                             GrumLinkStatus.CONNECTING -> "안경에 붙고 있어요. 잠시만요."
-                            GrumLinkStatus.SCANNING -> "안경(HeyCyan 계열)을 찾고 있어요. 안경 전원을 확인해 주세요."
+                            GrumLinkStatus.SCANNING -> "안경을 찾고 있어요. 안경 전원을 확인해 주세요."
                             GrumLinkStatus.DISCONNECTED -> link.note
                                 ?: "눌러서 다시 연결하거나, 안경을 새로 찾아보세요."
                         },
@@ -450,11 +450,6 @@ private fun StatusCard(
                         modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                     ) { Text("안경 찾기") }
                 }
-                TextButton(
-                    onClick = onScanList,
-                    shapes = ButtonDefaults.shapes(),
-                    modifier = Modifier.heightIn(min = 40.dp),
-                ) { Text("목록에서 직접 고르기") }
             }
         }
     }
@@ -746,16 +741,12 @@ private fun LiveButton(connected: Boolean, grumLiveReady: Boolean, aiChoice: Gru
  */
 fun defaultGrumApps(): List<GrumAppSlot> = listOf(
     GrumAppSlot("clover", "구름앱 열기", "대화 기록·구름이 방·구름 월드"),
-    GrumAppSlot("chats", "안경 대화 기록", "안경으로 물어본 것과 답 (엔진 기록)"),
-    GrumAppSlot("media", "사진·영상·녹음", "안경에서 가져온 파일 (엔진 보관함)"),
     GrumAppSlot("grum-server", "구름 서버 설정", "주소·열쇠·연결 테스트·업데이트"),
 )
 
-/** Where a built-in shelf slot opens inside the engine; null for slots the host opens itself. */
+/** Where a built-in shelf slot opens; null for slots the host opens itself (구름앱, 구름 서버 설정). */
 fun engineDestinationOf(app: GrumAppSlot): AppDestination? = when (app.id) {
     "plugins" -> AppDestination.PLUGINS
-    "chats" -> AppDestination.CHATS
-    "media" -> AppDestination.MEDIA
     "settings" -> AppDestination.SETTINGS
     else -> null
 }

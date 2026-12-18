@@ -98,6 +98,25 @@ class GrumEyeScriptTest {
     }
 
     @Test
+    fun theOwnerCanStopByVoice() {
+        assertTrue(GrumEyeScript.isStopCommand("멈춰"))
+        assertTrue(GrumEyeScript.isStopCommand("그만해"))
+        assertTrue(GrumEyeScript.isStopCommand("정지"))
+        assertTrue(GrumEyeScript.isStopCommand("끝"))
+        assertTrue(GrumEyeScript.isStopCommand("스톱"))
+        assertTrue(GrumEyeScript.isStopCommand("그만 멈춰줘"))
+        assertTrue(GrumEyeScript.isStopCommand("stop"))
+        assertTrue(!GrumEyeScript.isStopCommand("VCB 진공 차단기"))
+        assertTrue(!GrumEyeScript.isStopCommand(""))
+    }
+
+    @Test
+    fun aFreshFrameIsWantedSoonerInATalk() {
+        assertTrue(GrumEyeScript.shouldRecapture(null, GrumEyeScript.FRAME_MAX_AGE_MS))
+        assertTrue(GrumEyeScript.FRAME_MAX_AGE_MS <= 10_000L)
+    }
+
+    @Test
     fun quizAnswersAreComparedByTheirWords() {
         assertTrue(GrumEyeScript.quizAnswerMatches("VCB 진공 차단기", "VCB : 진공 차단기 / ACB : 기중 차단기"))
         assertTrue(!GrumEyeScript.quizAnswerMatches("몰라 모르겠어", "단로기 / 무부하 상태에서 회로를 개폐"))

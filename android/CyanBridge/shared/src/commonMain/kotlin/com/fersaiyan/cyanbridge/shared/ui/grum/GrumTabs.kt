@@ -274,7 +274,7 @@ fun GrumCameraTab(
                 Text("가져온 사진·영상·녹음 보기", fontWeight = FontWeight.Bold)
             }
             Text(
-                "DCIM/CyanBridge · Music/CyanBridge 폴더에 모인 자료를 갤러리 화면으로 열어요.",
+                "안경에서 가져온 사진·영상·녹음을 갤러리 화면으로 열어요.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -393,7 +393,7 @@ fun GrumServerTab(
     actions: GrumActions,
 ) {
     GrumTabColumn {
-        TabTitle("서버 연결 설정", "구름 서버 주소·열쇠, 안경 연결, 엔진 설정")
+        TabTitle("서버 연결 설정", "구름 서버 주소·열쇠, 안경 연결, 진단 설정")
         GrumCard(title = "지금 상태", icon = { Icon(Icons.Outlined.Cloud, contentDescription = null, tint = MaterialTheme.colorScheme.primary) }) {
             InfoRow("안경 연결", if (link.status == GrumLinkStatus.CONNECTED) "연결됨" + (link.deviceName?.let { " · $it" } ?: "") else "끊김")
             InfoRow("구름 서버", if (grumLiveReady) "열쇠 있음 · 준비됨" else "열쇠 없음 · 주소·열쇠를 넣어 주세요")
@@ -425,7 +425,6 @@ fun GrumServerTab(
                     modifier = Modifier.weight(1f).heightIn(min = 52.dp),
                 ) { Text("안경 찾기") }
             }
-            TextButton(onClick = actions.onScanList, shapes = ButtonDefaults.shapes()) { Text("목록에서 직접 고르기") }
         }
         OutlinedButton(
             onClick = actions.onOpenEngine,
@@ -434,7 +433,7 @@ fun GrumServerTab(
         ) {
             Icon(Icons.Outlined.Tune, contentDescription = null)
             Spacer(Modifier.size(6.dp))
-            Text("엔진 설정 (진단용)")
+            Text("구름 안경 진단 · 연결 설정")
         }
         Spacer(Modifier.height(12.dp))
     }
