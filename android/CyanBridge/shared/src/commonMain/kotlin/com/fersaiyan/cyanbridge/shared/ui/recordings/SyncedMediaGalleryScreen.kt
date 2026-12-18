@@ -77,6 +77,7 @@ fun SyncedMediaGalleryScreen(
 ) {
     var selectedItems by remember { mutableStateOf<Set<SyncedMediaItem>>(emptySet()) }
     var confirmDeleteAll by remember { mutableStateOf(false) }
+    var selectMode by remember { mutableStateOf(false) }
     if (confirmDeleteAll) {
         AlertDialog(
             onDismissRequest = { confirmDeleteAll = false },
@@ -135,6 +136,7 @@ fun SyncedMediaGalleryScreen(
                             onClick = {
                                 onDeleteItems(selectedItems.toList())
                                 selectedItems = emptySet()
+                                selectMode = false
                             },
                             leadingIcon = {
                                 Icon(
@@ -164,7 +166,7 @@ fun SyncedMediaGalleryScreen(
             TopAppBar(
                 title = {
                     if (selectedItems.isEmpty()) {
-                        Text(stringResource(Res.string.media_title))
+                        Text(if (selectMode) "지울 사진·영상을 눌러 고르세요" else stringResource(Res.string.media_title))
                     } else {
                         Text(stringResource(Res.string.media_selected, selectedItems.size))
                     }
@@ -185,7 +187,10 @@ fun SyncedMediaGalleryScreen(
                 },
                 actions = {
                     if (selectedItems.isEmpty()) {
-                        if (mediaItems.isNotEmpty()) TextButton(onClick = { confirmDeleteAll = true }) { Text("모두 삭제") }
+                        if (mediaItems.isNotEmpty()) {
+                            TextButton(onClick = { selectMode = !selectMode }) { Text(if (selectMode) "선택 끝" else "선택") }
+                            TextButton(onClick = { confirmDeleteAll = true }) { Text("모두 삭제") }
+                        }
                         IconButton(onClick = onRefresh) {
                             Icon(
                                 imageVector = Icons.Outlined.Refresh,
@@ -289,7 +294,7 @@ fun SyncedMediaGalleryScreen(
                                 thumbnail = thumbnail,
                                 isSelected = selectedItems.contains(item),
                                 onClick = {
-                                    if (selectedItems.isNotEmpty()) {
+                                    if (selectMode || selectedItems.isNotEmpty()) {
                                         selectedItems = if (selectedItems.contains(item)) {
                                             selectedItems - item
                                         } else {
