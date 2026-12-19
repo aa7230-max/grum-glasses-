@@ -152,7 +152,7 @@ fun GrumLiveScreen(
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSecondaryContainer,
                         )
-                        GrumAnswerText(reply, MaterialTheme.typography.bodyLarge)
+                        GrumAnswerText(reply, MaterialTheme.typography.bodyLarge, expandedByDefault = eye.mode == "solve")
                     }
                 }
             }
@@ -194,8 +194,8 @@ fun GrumLiveScreen(
 
 /** The answer, folded to a few lines until the owner taps it open (long answers used to fill the screen). */
 @Composable
-internal fun GrumAnswerText(reply: String, style: TextStyle) {
-    var open by remember(reply.take(24)) { mutableStateOf(false) }
+internal fun GrumAnswerText(reply: String, style: TextStyle, expandedByDefault: Boolean = false) {
+    var open by remember(reply.take(24), expandedByDefault) { mutableStateOf(expandedByDefault) }
     val long = reply.length > 90
     Text(
         reply,

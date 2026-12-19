@@ -50,6 +50,42 @@
 
 ## 최근 기록
 
+### 2026-12-19 11:3x · 피클 · 1.0.27 — 위치 읽기 · 속도(768px 빠른 시야·요청 확장·워밍업·45초 문제 풀이) · 최신 글래스 기법 (브랜치 `feat/grum-eyes-1.0.27`, 베이스 `dev/claude-photo-fix` `a15dfd9`)
+
+- **왜**: 승룡님 요청(2026-12-19 11:33) "구름 안경 어플 확인해서 분석한 뒤 문제점 및 속도개선 및 위치정보 권한줘서
+  날씨나 일상 소통 대화 쉽고 빠르게 가능하게 … 사진 찍으면 문제 풀 수 있고 말로 물어보면 답할 수 있을 정도로.
+  지금 속도가 많이 느려 … 최신 글래스 소스 찾아서 글래스 사양 올려줘".
+- **위치 (`grum/GrumLocation.kt` 신설 · `AndroidManifest.xml`)**: 위치 3개 권한에 붙어 GPS·네트워크 위치를 원천 차단하던
+  `android:usesPermissionFlags="neverForLocation"` 제거. `LocationManager.getLastKnownLocation`(GPS/NETWORK/PASSIVE 중 최신·정확한 값,
+  순수 안드로이드 API, Play Services 의존 없음)로 좌표를 TTL 3분 캐시, 권한 없으면 null(크래시·지연 없음).
+  홈의 구름이 눈 아래 **위치 카드**(권한 없을 때만) → "위치 허용하기" 한 번(XXPermissions, 대략적 위치만 허용돼도 OK; 안경 연결·BLE 서비스는 그대로).
+- **속도 (`GrumEye.kt`)**:
+  - 해상도 이원화: 일상 시야(`look`) 768px/JPEG 72%(+260KB 넘으면 재압축), 문제 풀이(`solve`)는 1280px/82% 유지.
+    라이브 영상 프레임도 같은 축소를 거침. 사진 크기 로그 `photo …B -> …B (768px q72)`.
+  - 요청 바디에 `mode`(look|solve|chat|remember), `fast: true`, 위치가 있으면 `loc:{lat,lon}` 추가 → 서버가 무거운 `webChat`(약 16초) 대신
+    빠른 무료 길과 실시간 날씨로 바로 갈 수 있게. `mode=solve`는 스트리밍 `readTimeout` 45초(`httpSolve`, 연결 풀 공유).
+  - OkHttp `ConnectionPool(4, 5분)` 명시 + `warmup(app)`: 앱 시작·안경 연결 시 `/models` 가벼운 GET 1회(1분 스로틀)로 TLS 핸드셰이크 선행,
+    위치 캐시도 미리 채움. 응답/`done`에 `ms`가 오면 `Log.i("GrumEye", "turn ms=…")`.
+  - 문제 풀이 답은 `GrumAnswerText(expandedByDefault = true)`로 공식→풀이→정답 전체 표시, 음성은 `GrumEyeScript.forSolveSpeech`(정답 줄)로 핵심만 읽음.
+    스트림이 음성 없이 글만 와도 TTS로 읽도록 보완.
+- **최신 오픈소스 글래스 기법**: 오디오 포커스 `AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK`(Intent-Lab/VisionClaw PR #60 — 음악이 멈추지 않고 살짝 줄어듦,
+  중첩 재생은 홀드 카운트), A2DP 출력 유지 + 폰 마이크 입력(불필요한 SCO 진입 안 함, 남아 있는 통신 모드만 정리), 안경 요청 최우선
+  (FerSaiyan/CyanBridge v2.6.1 — `GrumEye.yieldToEye()`가 `GrumWake` 대기 인식·이전 음성 즉시 양보), `GrumWake` 고정 대기 축소(MentraOS PR #3523 —
+  700→200ms, busy 1500→500, 오류 백오프 1200/500→800/250, disconnected 2000→1000, 호출 후 60→30ms).
+  안 쓰는 `GrumActions.onAudioPreview` 자리 정리.
+- **고친 파일**: `grum/GrumLocation.kt`(새) `grum/GrumEye.kt` `grum/GrumWake.kt` `MainActivity.kt` `AndroidManifest.xml`, shared
+  `eye/GrumEyeScript.kt`(+`forSolveSpeech`), `ui/grum/GrumGlassesHome.kt`(위치 카드·해제된 onAudioPreview), `ui/grum/GrumLiveScreen.kt`,
+  `GrumEyeScriptTest.kt`(+forSolveSpeech 검사), `build.gradle`(1.0.27 / 28).
+- **인증 불변**: `HeyCyanServerAuth*`·`HeyCyanOfflineAuth*` 한 줄도 수정하지 않음. 1.0.10~1.0.26 기능 그대로.
+- **검증**: `work/jvmcheck/run127stub.sh` — grum 7파일(GrumLocation 포함)+GrumEyeScript 스텁 컴파일 OK.
+  `run127.sh` — GrumEyeScriptTest 16건 중 새 forSolveSpeech 검사 통과, 기존 `theWakeWordFindsHeyGrumAndGrumA` 1건은 베이스 `a15dfd9`에서도
+  실패하는 기존 문제(1.0.26 짧은 호출 인식이 "구름이 예뻐"를 호출어로 잡음)라 이번에 손대지 않음. CI `Build Grum Glasses APK`로 최종 확인.
+- **알아둘 것**: 서버(clover) 쪽 `mode`·`fast`·`loc` 처리와 `ms` 계측은 다른 작업 몫 → 앱은 필드만 실어 보냄(서버가 모르면 무시).
+  브랜치가 `feat/**`라 푸시 자동 빌드 대상이 아니어서 `workflow_dispatch`로 `Build Grum Glasses APK`를 돌림.
+- **실기기에서 확인할 것**: ① 홈 위치 카드 → 허용 → "오늘 날씨 어때?" 즉답 ② 일상 시야 속도(768px)와 글씨 가독성
+  ③ 문제 풀이 정확도·전체 표시·45초 안에 끊기지 않음 ④ 음악 재생 중 구름이 말할 때 볼륨만 살짝 줄고 말 끝나면 원복
+  ⑤ "헤이 구름" 반응 속도와 안경 질문 시 양보 ⑥ `grum-log.sh`에 `turn ms=`, `photo …B -> …B`, `warmup HTTP 200` 찍히는지.
+
 ### 2026-12-19 (Claude, 승룡님 폰 실기기 세션) — 구름 안경 1.0.10 → 1.0.26, 브랜치 `dev/claude-photo-fix`
 
 - **한 일**: 사진 수신(32KiB 패딩 썸네일 JPEG 복구) · 답 접기/짧은 답 · 사진·영상 가져오기(`NEARBY_WIFI_DEVICES` 권한 안내) ·

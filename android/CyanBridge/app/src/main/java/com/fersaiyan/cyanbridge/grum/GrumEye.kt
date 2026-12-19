@@ -7,6 +7,8 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.media.MediaPlayer
 import android.os.Bundle
 import android.speech.RecognitionListener
@@ -41,6 +43,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import okhttp3.ConnectionPool
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -76,6 +79,18 @@ import kotlin.coroutines.resume
  * [JPEG_QUALITY] — text stays readable, the upload is a fraction of the raw frame. If the stream cannot answer, the
  * plain grum-turn and then the OpenAI-compatible route (`/chat/completions`) are tried.
  *
+ * 1.0.27 (owner 2026-12-19: "위치정보 권한줘서 날씨나 일상 소통 대화 쉽고 빠르게 … 지금 속도가 많이 느려"):
+ * - **Two photo sizes**: a daily look is shrunk to [MAX_EDGE_FAST] px / JPEG [JPEG_QUALITY_FAST] (faster upload and
+ *   AI reading); a problem ([MAX_EDGE] px / [JPEG_QUALITY]) keeps the sharp detail small print needs.
+ * - **Richer request body**: `mode` (look/solve/chat/remember), `fast: true`, and `loc: {lat, lon}` from
+ *   [GrumLocation] — the server can take its fast free road and answer weather from the phone's own position.
+ * - **Warm connection**: [warmup] does one light GET (`/models`) on a background thread so the TCP/TLS
+ *   handshake is already done when the owner asks. solve uses a 45 s read timeout ([httpSolve]) and its
+ *   whole 공식 → 풀이 → 정답 stays on screen, spoken as the core answer line.
+ * - **Latest open-source glass habits**: audio focus is a transient *duck* (music lowers, never stays paused),
+ *   A2DP stays the output while the phone mic is the input (no needless SCO), and a glasses request yields any
+ *   waiting wake-listener/speech at once.
+ *
  * Nothing here invents a route: the key and address are the ones the owner already saved for the 구름 server.
  */
 object GrumEye {
@@ -87,8 +102,14 @@ object GrumEye {
     private const val KEY_LAST_SAVED = "last_saved"
     private const val MAX_IMAGE_BYTES = 3 * 1024 * 1024
     private const val LOCAL_MEMORY_FILE = "grum_eye_memory.jsonl"
+    /** solve: small print and formulas stay readable. */
     private const val MAX_EDGE = 1280
     private const val JPEG_QUALITY = 82
+    /** 1.0.27 look: a lighter frame uploads and reads faster; fine for "what is this". */
+    private const val MAX_EDGE_FAST = 768
+    private const val JPEG_QUALITY_FAST = 72
+    private const val SOLVE_READ_TIMEOUT_S = 45L
+    private const val WARMUP_MIN_INTERVAL_MS = 60_000L
     private const val HISTORY_MAX = 6
     private const val LISTEN_TIMEOUT_MS = 12_000L
     private const val SILENT_TURNS_TO_END = 2
@@ -168,14 +189,67 @@ object GrumEye {
 
     private val http: OkHttpClient by lazy {
         OkHttpClient.Builder()
+            .connectionPool(ConnectionPool(4, 5, TimeUnit.MINUTES))
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(40, TimeUnit.SECONDS)
             .writeTimeout(30, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
             .build()
     }
 
-    /** True while a continuous talk owns the glasses and the microphone (the wake listener waits). */
-    fun isTalking(): Boolean = conversationActive || (job?.isActive == true && _state.value.conversation)
+    /** solve answers are longer: the same pool and handshakes, a longer wait between stream reads. */
+    private val httpSolve: OkHttpClient by lazy {
+        http.newBuilder().readTimeout(SOLVE_READ_TIMEOUT_S, TimeUnit.SECONDS).build()
+    }
+
+    /** True while the eye owns the glasses and the microphone (one look or a whole talk); the wake listener waits. */
+    fun isTalking(): Boolean = conversationActive || job?.isActive == true
+
+    @Volatile
+    private var lastWarmupMs = 0L
+
+    /**
+     * 1.0.27: takes the TCP/TLS handshake off the first question's path — one light GET (`/models`, the same check
+     * as "연결 테스트") in the background at app start and when the glasses link comes up. Also primes the location
+     * cache so the first turn already carries `loc`. Silent on failure; runs at most once a minute.
+     */
+    fun warmup(context: Context) {
+        val app = context.applicationContext
+        val now = System.currentTimeMillis()
+        if (now - lastWarmupMs < WARMUP_MIN_INTERVAL_MS) return
+        val ep = endpoint(app) ?: return
+        lastWarmupMs = now
+        scope.launch(Dispatchers.IO) {
+            runCatching { GrumLocation.cached(app) }
+            val t0 = System.currentTimeMillis()
+            runCatching {
+                val request = Request.Builder()
+                    .url(ep.first + "/models")
+                    .header("Authorization", "Bearer ${ep.second}")
+                    .get()
+                    .build()
+                http.newCall(request).execute().use { res ->
+                    Log.i(TAG, "warmup HTTP ${res.code} in ${System.currentTimeMillis() - t0}ms")
+                }
+            }.onFailure { Log.w(TAG, "warmup failed: ${it.javaClass.simpleName}") }
+        }
+    }
+
+    /**
+     * 1.0.27 (CyanBridge v2.6.1 — glasses question first): a new eye request yields whatever was waiting for
+     * the microphone or still speaking, so nothing stands between the owner's question and its answer.
+     */
+    private fun yieldToEye(app: Context) {
+        runCatching { GrumWake.yieldToEye() }
+        val old = voicePlayer
+        voicePlayer = null
+        runCatching { old?.stop() }
+        runCatching { old?.release() }
+        speechGeneration += 1
+        runCatching { eyeSpeaker?.stopSpeaking() }
+        releaseAllDuckFocus(app)
+        keepA2dpForMic(app)
+    }
 
     /** Reads the saved quiet mode and the last look back (the screen was closed and reopened). */
     fun refresh(context: Context) {
@@ -229,6 +303,7 @@ object GrumEye {
         val musicWasOn = runCatching {
             (app.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager).isMusicActive
         }.getOrDefault(false)
+        yieldToEye(app)
         conversationActive = true
         stopRequested = false
         _state.value = _state.value.copy(
@@ -298,10 +373,13 @@ object GrumEye {
         conversationActive = false
         cancelListening()
         // Stop what she is saying right now — the talk ends at once, together with her voice.
-        runCatching { voicePlayer?.stop() }
-        runCatching { voicePlayer?.release() }
+        val old = voicePlayer
         voicePlayer = null
+        runCatching { old?.stop() }
+        runCatching { old?.release() }
+        speechGeneration += 1
         runCatching { eyeSpeaker?.stopSpeaking() }
+        releaseAllDuckFocus(context.applicationContext)
         scope.launch {
             _state.value = _state.value.copy(listening = false, stage = "그만 들을게요.")
         }
@@ -341,6 +419,7 @@ object GrumEye {
             Toast.makeText(app, blocked, Toast.LENGTH_LONG).show()
             return
         }
+        yieldToEye(app)
         _state.value = _state.value.copy(
             busy = true,
             stage = "안경으로 사진 찍는 중…",
@@ -375,7 +454,7 @@ object GrumEye {
         stage("구름이가 보고 있어요…")
 
         if (remember) {
-            val reply = askOnce(context, question, jpeg, history = emptyList(), stream = false)
+            val reply = askOnce(context, question, jpeg, history = emptyList(), mode = "remember", stream = false)
             val clean = reply.reply.trim()
             if (clean.isEmpty()) throw IllegalStateException("빈 답이 왔어요")
             val title = GrumEyeScript.memoryTitle(stampNow())
@@ -393,7 +472,8 @@ object GrumEye {
 
         // Look / solve: streaming first so the answer starts speaking as soon as the first sentence exists.
         val history = ArrayList<Line>()
-        val reply = askStreamingOrFallback(context, question, jpeg, history) { partial ->
+        val mode = if (problem) "solve" else "look"
+        val reply = askStreamingOrFallback(context, question, jpeg, history, mode) { partial ->
             _state.value = _state.value.copy(answer = partial)
         }
         val cleanReply = reply.trim()
@@ -454,8 +534,14 @@ object GrumEye {
                 val t0 = System.currentTimeMillis()
                 val spokenByUser = pendingSpoken
                 var firstAt = 0L
-                val reply = askStreamingOrFallback(context, question, jpeg, history) { partial ->
-                    if (firstAt == 0L) { firstAt = System.currentTimeMillis(); Log.i(TAG, "first words after ${firstAt - t0}ms (photo=${jpeg?.size ?: 0}B)") }
+                // 1.0.27: chat = voice only (no frame), solve = problem, look = a photo of a scene.
+                val turnMode = when {
+                    problemMode -> "solve"
+                    jpeg == null -> "chat"
+                    else -> "look"
+                }
+                val reply = askStreamingOrFallback(context, question, jpeg, history, turnMode) { partial ->
+                    if (firstAt == 0L) { firstAt = System.currentTimeMillis(); Log.i(TAG, "first words after ${firstAt - t0}ms (photo=${jpeg?.size ?: 0}B mode=$turnMode)") }
                     _state.value = _state.value.copy(answer = partial)
                 }.trim()
                 if (reply.isEmpty()) throw IllegalStateException("서버가 답을 주지 않았어요")
@@ -653,14 +739,40 @@ object GrumEye {
         return arr
     }
 
-    private fun requestBody(question: String, jpeg: ByteArray?, history: List<Line>): JSONObject {
+    /**
+     * 1.0.27: the body carries `mode` ("look" | "solve" | "chat" | "remember") and `fast: true` so the
+     * server can answer on its fast free road, plus `loc: {lat, lon}` from the phone's own last fix when the
+     * owner allowed location — weather questions then need no extra round trip.
+     */
+    private fun requestBody(
+        context: Context,
+        question: String,
+        jpeg: ByteArray?,
+        history: List<Line>,
+        mode: String,
+    ): JSONObject {
         val body = JSONObject().put("text", question)
         if (jpeg != null) {
             body.put("imageBase64", "data:image/jpeg;base64," + Base64.getEncoder().encodeToString(jpeg))
             body.put("mimeType", "image/jpeg")
         }
         if (history.isNotEmpty()) body.put("history", historyJson(history))
+        body.put("mode", mode)
+        body.put("fast", true)
+        GrumLocation.cached(context.applicationContext)?.let { fix ->
+            body.put("loc", JSONObject().put("lat", fix.lat).put("lon", fix.lon))
+        }
         return body
+    }
+
+    /** What is read aloud for an answer: for a problem, the core answer line; otherwise the usual short speech. */
+    private fun speechFor(mode: String, reply: String): String =
+        if (mode == "solve") GrumEyeScript.forSolveSpeech(reply) else GrumEyeScript.forSpeech(reply)
+
+    /** Logs a server-measured `ms` value ("turn ms=…") when a response or `done` event carries one. */
+    private fun logServerMs(where: String, json: JSONObject) {
+        if (!json.has("ms")) return
+        Log.i(TAG, "turn ms=${json.opt("ms")} ($where)")
     }
 
     /**
@@ -672,34 +784,47 @@ object GrumEye {
         question: String,
         jpeg: ByteArray?,
         history: List<Line>,
+        mode: String,
         speakAudio: Boolean = true,
         onPartial: (String) -> Unit,
     ): String {
-        val streamed = runCatching { askGrumTurnStream(context, question, jpeg, history, speakAudio, onPartial) }
-            .onFailure { Log.w(TAG, "stream failed: ${it.javaClass.simpleName}") }
-            .getOrNull()
-        if (!streamed.isNullOrBlank()) return streamed
+        var streamSpoke = false
+        val streamed = runCatching {
+            askGrumTurnStream(context, question, jpeg, history, mode, speakAudio, onPartial) { streamSpoke = true }
+        }.onFailure { Log.w(TAG, "stream failed: ${it.javaClass.simpleName}") }.getOrNull()
+        if (!streamed.isNullOrBlank()) {
+            // A text-only stream (no audio pieces) is still read aloud; for a problem, the core answer line.
+            if (speakAudio && !streamSpoke) speakWithTts(context, speechFor(mode, streamed))
+            return streamed
+        }
 
-        val plain = runCatching { askGrumTurn(context, question, jpeg, history) }.getOrNull()
+        val plain = runCatching { askGrumTurn(context, question, jpeg, history, mode) }.getOrNull()
         if (plain != null && plain.reply.isNotBlank()) {
             onPartial(plain.reply)
-            if (speakAudio) speakAnswer(context, plain)
+            if (speakAudio && !speakAnswer(context, plain)) speakWithTts(context, speechFor(mode, plain.reply))
             return plain.reply
         }
         val chat = askChatCompletions(context, question, jpeg, history)
             ?: throw IllegalStateException("서버가 답을 주지 않았어요")
         onPartial(chat)
-        if (speakAudio) speakWithTts(context, GrumEyeScript.forSpeech(chat))
+        if (speakAudio) speakWithTts(context, speechFor(mode, chat))
         return chat
     }
 
-    private suspend fun askOnce(context: Context, question: String, jpeg: ByteArray, history: List<Line>, stream: Boolean): Answer {
+    private suspend fun askOnce(
+        context: Context,
+        question: String,
+        jpeg: ByteArray,
+        history: List<Line>,
+        mode: String,
+        stream: Boolean,
+    ): Answer {
         if (stream) {
             var acc = ""
-            val s = runCatching { askGrumTurnStream(context, question, jpeg, history, true) { p -> acc = p } }.getOrNull()
+            val s = runCatching { askGrumTurnStream(context, question, jpeg, history, mode, true, onPartial = { p -> acc = p }) }.getOrNull()
             if (!s.isNullOrBlank()) return Answer(s, null, null)
         }
-        return askGrumTurn(context, question, jpeg, history)
+        return askGrumTurn(context, question, jpeg, history, mode)
             ?: askChatCompletions(context, question, jpeg, history)?.let { Answer(it, null, null) }
             ?: throw IllegalStateException("서버가 답을 주지 않았어요")
     }
@@ -708,28 +833,38 @@ object GrumEye {
      * The server's streaming twin `POST /glasses/live/grum-turn/stream` (SSE `data: {...}`):
      * `{say, audioBase64, mime}` pieces as they are made, then `{done:true, reply, ...}`.
      * Each audio piece is played before the next is read (order kept, no overlap). Returns null when nothing came.
+     * solve waits up to [SOLVE_READ_TIMEOUT_S] seconds between reads ([httpSolve]); [onAudioPlayed] tells the
+     * caller that a voice piece actually played (so a text-only answer still gets read aloud).
      */
     private suspend fun askGrumTurnStream(
         context: Context,
         question: String,
         jpeg: ByteArray?,
         history: List<Line>,
+        mode: String,
         speakAudio: Boolean = true,
         onPartial: (String) -> Unit,
+        onAudioPlayed: () -> Unit = {},
     ): String? = withContext(Dispatchers.IO) {
         val (base, key) = endpoint(context) ?: return@withContext null
-        val body = requestBody(question, jpeg, history).toString()
+        val body = requestBody(context, question, jpeg, history, mode).toString()
         val request = Request.Builder()
             .url(base + "/glasses/live/grum-turn/stream")
             .header("Authorization", "Bearer $key")
             .header("Accept", "text/event-stream")
             .post(body.toRequestBody(JSON_TYPE))
             .build()
+        val client = if (mode == "solve") httpSolve else http
         var acc = ""
         var finalReply: String? = null
         var gotAny = false
+        var ducked = false
         try {
-            http.newCall(request).execute().use { res ->
+            if (speakAudio) {
+                duckFocusForVoice(context.applicationContext)
+                ducked = true
+            }
+            client.newCall(request).execute().use { res ->
                 if (!res.isSuccessful) {
                     Log.w(TAG, "stream HTTP ${res.code}")
                     return@withContext null
@@ -740,6 +875,7 @@ object GrumEye {
                     val line = source.readUtf8Line() ?: break
                     if (!line.startsWith("data:")) continue
                     val json = runCatching { JSONObject(line.substring(5).trim()) }.getOrNull() ?: continue
+                    logServerMs("stream", json)
                     if (json.optBoolean("done")) {
                         val r = json.optString("reply").takeIf { it.isNotBlank() }
                         if (r != null) finalReply = r
@@ -755,12 +891,14 @@ object GrumEye {
                     }
                     if (audio.isNotBlank()) {
                         gotAny = true
-                        if (speakAudio) playVoiceBlocking(context, audio)
+                        if (speakAudio && playVoiceBlocking(context, audio)) onAudioPlayed()
                     }
                 }
             }
         } catch (e: Exception) {
             Log.w(TAG, "stream read failed: ${e.javaClass.simpleName}")
+        } finally {
+            if (ducked) releaseDuckFocus(context.applicationContext)
         }
         val out = finalReply ?: acc.takeIf { it.isNotBlank() }
         if (out != null && gotAny) withContext(Dispatchers.Main.immediate) { onPartial(out) }
@@ -768,19 +906,27 @@ object GrumEye {
     }
 
     /** One frame + the words → 구름이's answer and her own voice (free, no Gemini quota). */
-    private suspend fun askGrumTurn(context: Context, question: String, jpeg: ByteArray?, history: List<Line>): Answer? =
+    private suspend fun askGrumTurn(
+        context: Context,
+        question: String,
+        jpeg: ByteArray?,
+        history: List<Line>,
+        mode: String,
+    ): Answer? =
         withContext(Dispatchers.IO) {
             val (base, key) = endpoint(context) ?: return@withContext null
-            val body = requestBody(question, jpeg, history)
+            val body = requestBody(context, question, jpeg, history, mode)
             val request = Request.Builder()
                 .url(base + "/glasses/live/grum-turn")
                 .header("Authorization", "Bearer $key")
                 .post(body.toString().toRequestBody(JSON_TYPE))
                 .build()
+            val client = if (mode == "solve") httpSolve else http
             try {
-                http.newCall(request).execute().use { res ->
+                client.newCall(request).execute().use { res ->
                     val text = res.body?.string().orEmpty()
                     val json = runCatching { JSONObject(text) }.getOrNull()
+                    if (json != null) logServerMs("grum-turn", json)
                     val reply = json?.optString("reply").orEmpty()
                     if (!res.isSuccessful || json?.optBoolean("ok") != true || reply.isBlank()) {
                         Log.w(TAG, "grum-turn HTTP ${res.code}")
@@ -858,7 +1004,7 @@ object GrumEye {
     /** Text-only turn for the chat tab: same free window, same voice, recent lines as `history`. */
     suspend fun askText(context: Context, text: String, history: List<Pair<Boolean, String>>): String {
         val lines = history.map { Line(fromUser = it.first, text = it.second) }
-        return askStreamingOrFallback(context, text, jpeg = null, history = lines, speakAudio = false) { }
+        return askStreamingOrFallback(context, text, jpeg = null, history = lines, mode = "chat", speakAudio = false) { }
     }
 
     /** 단답카드 오답: keeps the problem and what 구름이 said in her notes (folder "단답카드 오답"), phone copy if off. */
@@ -896,18 +1042,18 @@ object GrumEye {
 
     // ---- voice ---------------------------------------------------------------------------------------------
 
-    /** 구름이's own recorded voice when the server sent one, the phone's speech otherwise. */
-    private suspend fun speakAnswer(context: Context, answer: Answer) {
+    /** Plays 구름이's own recorded voice when the server sent one; false when there is none (then the phone speaks). */
+    private suspend fun speakAnswer(context: Context, answer: Answer): Boolean {
         val audio = answer.audioBase64
-        if (!audio.isNullOrBlank() && playVoiceBlocking(context, audio)) return
-        speakWithTts(context, GrumEyeScript.forSpeech(answer.reply))
+        return !audio.isNullOrBlank() && playVoiceBlocking(context, audio)
     }
 
     /** Plays one mp3 piece and waits until it finishes (so streaming pieces never overlap). */
     private suspend fun playVoiceBlocking(context: Context, audioBase64: String): Boolean =
         withContext(Dispatchers.IO) {
+            val app = context.applicationContext
             runCatching {
-                val file = eyeCacheDir(context).resolve("voice_${System.currentTimeMillis() % 100000}.mp3")
+                val file = eyeCacheDir(app).resolve("voice_${System.currentTimeMillis() % 100000}.mp3")
                 file.writeBytes(Base64.getDecoder().decode(audioBase64))
                 val player = MediaPlayer()
                 val latch = CountDownLatch(1)
@@ -927,6 +1073,8 @@ object GrumEye {
                     latch.countDown()
                     true
                 }
+                // 1.0.27: duck the music (never a hard pause) while her voice plays.
+                duckFocusForVoice(app)
                 voicePlayer = player
                 player.prepare()
                 player.start()
@@ -940,17 +1088,96 @@ object GrumEye {
                 runCatching { player.release() }
                 runCatching { file.delete() }
                 if (voicePlayer === player) voicePlayer = null
+                releaseDuckFocus(app)
                 true
-            }.onFailure { Log.w(TAG, "voice playback failed: ${it.javaClass.simpleName}") }.getOrDefault(false)
+            }.onFailure { Log.w(TAG, "voice playback failed: ${it.javaClass.simpleName}"); releaseDuckFocus(app) }.getOrDefault(false)
         }
+
+    @Volatile private var speechGeneration = 0L
 
     private fun speakWithTts(context: Context, text: String) {
         if (text.isBlank()) return
+        val app = context.applicationContext
+        val generation = ++speechGeneration
         scope.launch {
-            runCatching { speaker(context).awaitStarted() }
+            duckFocusForVoice(app)
+            val released = java.util.concurrent.atomic.AtomicBoolean(false)
+            val done = {
+                if (released.compareAndSet(false, true) && speechGeneration == generation) releaseDuckFocus(app)
+            }
+            runCatching { speaker(app).awaitStarted() }
                 .onFailure { Log.w(TAG, "speech start failed: ${it.javaClass.simpleName}") }
-            runCatching { speaker(context).speakVision(text) }
-                .onFailure { Log.w(TAG, "speech failed: ${it.javaClass.simpleName}") }
+            runCatching { speaker(app).speakVision(text) { done() } }
+                .onFailure { Log.w(TAG, "speech failed: ${it.javaClass.simpleName}"); done() }
+            // Safety: never hold the duck longer than the sentence could take (a missing TTS engine never calls back).
+            launch {
+                delay(4_000L + text.length * 180L)
+                done()
+            }
+        }
+    }
+
+    // ---- 1.0.27: audio route & focus (VisionClaw PR #60, Intent-Lab) ---------------------------------------------
+
+    @Volatile private var duckFocusRequest: AudioFocusRequest? = null
+    @Volatile private var duckHolds = 0
+
+    /**
+     * A2DP stays the output (music and her voice keep going to the glasses) and the phone microphone is the
+     * input. Nothing here enters SCO or communication mode; a stale communication mode left by another app is
+     * cleared, because it pulls sound onto SCO and mutes the glasses for a moment.
+     */
+    private fun keepA2dpForMic(app: Context) {
+        runCatching {
+            val am = app.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            if (am.mode == AudioManager.MODE_IN_COMMUNICATION && !am.isBluetoothScoOn) {
+                am.mode = AudioManager.MODE_NORMAL
+                Log.i(TAG, "audio route: stale communication mode cleared (A2DP out, phone mic in)")
+            }
+            Log.i(TAG, "audio route mode=${am.mode} sco=${am.isBluetoothScoOn} music=${am.isMusicActive}")
+        }.onFailure { Log.w(TAG, "audio route check failed: ${it.javaClass.simpleName}") }
+    }
+
+    /**
+     * AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK: music lowers for her voice instead of stopping and staying stopped.
+     * Paired with [releaseDuckFocus]; nested pieces (a stream and its sentence) share one request.
+     */
+    @Synchronized
+    private fun duckFocusForVoice(app: Context) {
+        runCatching {
+            val am = app.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            val request = duckFocusRequest ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                .setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build(),
+                )
+                .build()
+                .also { duckFocusRequest = it }
+            val result = am.requestAudioFocus(request)
+            duckHolds += 1
+            if (result != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) Log.i(TAG, "duck focus refused ($result)")
+        }.onFailure { Log.w(TAG, "duck focus failed: ${it.javaClass.simpleName}") }
+    }
+
+    @Synchronized
+    private fun releaseDuckFocus(app: Context) {
+        duckHolds = (duckHolds - 1).coerceAtLeast(0)
+        if (duckHolds == 0) abandonDuckFocus(app)
+    }
+
+    /** The talk was stopped: let go of every hold at once. */
+    @Synchronized
+    private fun releaseAllDuckFocus(app: Context) {
+        duckHolds = 0
+        abandonDuckFocus(app)
+    }
+
+    private fun abandonDuckFocus(app: Context) {
+        runCatching {
+            val am = app.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            duckFocusRequest?.let { am.abandonAudioFocusRequest(it) }
         }
     }
 
@@ -986,19 +1213,26 @@ object GrumEye {
         return null
     }
 
-    /** One fresh frame from the glasses, kept under the app's cache (shrunk for a fast upload, text kept legible). */
+    /**
+     * One fresh frame from the glasses, kept under the app's cache. 1.0.27: a look is a light 768 px / 72 %
+     * frame (fast upload, fast reading); a problem is the sharp 1280 px / 82 % one (small print stays legible).
+     */
     private suspend fun capture(context: Context, sharp: Boolean = false): ByteArray {
+        val maxEdge = if (sharp) MAX_EDGE else MAX_EDGE_FAST
+        val quality = if (sharp) JPEG_QUALITY else JPEG_QUALITY_FAST
         // While the glasses' live video runs, what is on screen is what she sees (the camera is busy streaming).
         GrumLiveVideo.latestJpeg()?.let { live ->
-            Log.i(TAG, "using the live video frame (${live.size}B)")
-            return live
+            val small = shrink(live, maxEdge, quality)
+            Log.i(TAG, "using the live video frame (${live.size}B -> ${small.size}B)")
+            _state.value = _state.value.copy(photo = small)
+            return small
         }
         // Video that has not delivered a frame still holds the glasses' session: let go before a photo.
         GrumLiveVideo.stopAndJoin()
-        return captureStill(context, sharp)
+        return captureStill(context, sharp, maxEdge, quality)
     }
 
-    private suspend fun captureStill(context: Context, sharp: Boolean): ByteArray = withContext(Dispatchers.IO) {
+    private suspend fun captureStill(context: Context, sharp: Boolean, maxEdge: Int, quality: Int): ByteArray = withContext(Dispatchers.IO) {
         // Small print (problems, screens) gets the sharpest thumbnail; if the glasses refuse it, the usual one.
         val photo = try {
             GlassesAiPhotoCapture(context).capture(
@@ -1012,29 +1246,32 @@ object GrumEye {
             GlassesAiPhotoCapture(context).capture(quality = ImageThumbnailQuality.CLEARER.sdkValue)
         }
         if (photo.jpeg.isEmpty()) throw IllegalStateException("사진이 비어 있어요")
-        val small = shrink(photo.jpeg)
+        val small = shrink(photo.jpeg, maxEdge, quality)
         if (small.size > MAX_IMAGE_BYTES) throw IllegalStateException("사진이 너무 커요")
+        Log.i(TAG, "photo ${photo.jpeg.size}B -> ${small.size}B (${maxEdge}px q$quality)")
         runCatching { eyeCacheDir(context).resolve("eye_${System.currentTimeMillis()}.jpg").writeBytes(small) }
         _state.value = _state.value.copy(photo = small)
         small
     }
 
-    /** Down to [MAX_EDGE] px on the long side and JPEG [JPEG_QUALITY]; never larger than the original. */
-    private fun shrink(jpeg: ByteArray): ByteArray = runCatching {
+    /** Down to [maxEdge] px on the long side and JPEG [quality]; never larger than the original. */
+    private fun shrink(jpeg: ByteArray, maxEdge: Int = MAX_EDGE, quality: Int = JPEG_QUALITY): ByteArray = runCatching {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size, bounds)
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching jpeg
-        if (maxOf(bounds.outWidth, bounds.outHeight) <= MAX_EDGE && jpeg.size <= 600_000) return@runCatching jpeg
+        // Already small enough and light enough (the fast look re-packs anything heavier than ~260 KB).
+        val sizeCap = if (quality >= 80) 600_000 else 260_000
+        if (maxOf(bounds.outWidth, bounds.outHeight) <= maxEdge && jpeg.size <= sizeCap) return@runCatching jpeg
         var sample = 1
-        while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= MAX_EDGE) sample *= 2
+        while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= maxEdge) sample *= 2
         val decoded = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size, BitmapFactory.Options().apply { inSampleSize = sample })
             ?: return@runCatching jpeg
-        val scale = minOf(1f, MAX_EDGE.toFloat() / maxOf(decoded.width, decoded.height).coerceAtLeast(1))
+        val scale = minOf(1f, maxEdge.toFloat() / maxOf(decoded.width, decoded.height).coerceAtLeast(1))
         val out = if (scale < 0.95f) {
             Bitmap.createScaledBitmap(decoded, (decoded.width * scale).toInt().coerceAtLeast(1), (decoded.height * scale).toInt().coerceAtLeast(1), true)
         } else decoded
         val baos = ByteArrayOutputStream()
-        out.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, baos)
+        out.compress(Bitmap.CompressFormat.JPEG, quality, baos)
         if (out !== decoded) out.recycle()
         decoded.recycle()
         val res = baos.toByteArray()

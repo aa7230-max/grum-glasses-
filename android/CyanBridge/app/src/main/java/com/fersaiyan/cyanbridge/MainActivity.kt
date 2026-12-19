@@ -864,6 +864,9 @@ class MainActivity : AppCompatActivity() {
     /** 구름이 눈: the last look, the last thing kept and 조용한 동행, as [com.fersaiyan.cyanbridge.grum.GrumEye] has it. */
     private var grumEyeState by mutableStateOf(com.fersaiyan.cyanbridge.grum.GrumEye.EyeState())
 
+    /** 1.0.27: 위치 권한을 허용했는지 — 홈의 위치 카드를 보일지 정한다. */
+    private var grumLocationAllowed by mutableStateOf(true)
+
     /** 헤이 구름 호출어, 음향 조절, 녹음메모, 실시간 채팅, 단답카드 퀴즈 — the other tabs' states. */
     private var grumWakeState by mutableStateOf(com.fersaiyan.cyanbridge.grum.GrumWake.WakeState())
     private var grumAudioState by mutableStateOf(com.fersaiyan.cyanbridge.grum.GrumAudio.AudioState())
@@ -880,6 +883,9 @@ class MainActivity : AppCompatActivity() {
         grumAiChoice = com.fersaiyan.cyanbridge.grum.GrumAiMode.choice(this)
         grumEyeState = com.fersaiyan.cyanbridge.grum.GrumEye.state.value
         com.fersaiyan.cyanbridge.grum.GrumEye.refresh(this)
+        grumLocationAllowed = com.fersaiyan.cyanbridge.grum.GrumLocation.hasPermission(this)
+        // Warm the server connection + location cache off the first question's path (1.0.27).
+        com.fersaiyan.cyanbridge.grum.GrumEye.warmup(this)
         grumLinkScope.launch {
             com.fersaiyan.cyanbridge.grum.GrumEye.state.collect { state ->
                 grumEyeState = state
@@ -907,6 +913,7 @@ class MainActivity : AppCompatActivity() {
                 if (connected) {
                     grumConnecting = false
                     grumLinkNote = null
+                    com.fersaiyan.cyanbridge.grum.GrumEye.warmup(this@MainActivity)
                 }
             }
         }
@@ -1160,6 +1167,7 @@ class MainActivity : AppCompatActivity() {
                 com.fersaiyan.cyanbridge.grum.GrumEye.saveWrongNote(this, st.answer ?: "", st.heard.takeIf { it.isNotBlank() })
             },
             onQuiet = { on -> com.fersaiyan.cyanbridge.grum.GrumEye.setQuiet(this, on) },
+            onAllowLocation = { requestGrumLocationPermission() },
             onWake = { on -> ensureGrumMicThen { com.fersaiyan.cyanbridge.grum.GrumWake.setEnabled(this, on) } },
             onAiChoice = ::chooseGrumAi,
             onOpenApp = ::openGrumApp,
@@ -1200,6 +1208,37 @@ class MainActivity : AppCompatActivity() {
 
                 override fun onDenied(permissions: MutableList<String>, never: Boolean) {
                     Toast.makeText(this@MainActivity, "헤이 구름을 쓰려면 마이크 권한이 필요해요", Toast.LENGTH_LONG).show()
+                }
+            })
+    }
+
+    /**
+     * 1.0.27: 위치 권한 한 번 — "대략적인 위치"만 허용돼도 날씨·일상 질문에 답한다.
+     * The system dialog is the only thing that happens; the glasses link and the background service stay up.
+     */
+    private fun requestGrumLocationPermission() {
+        com.hjq.permissions.XXPermissions.with(this)
+            .permission(
+                com.hjq.permissions.Permission.ACCESS_COARSE_LOCATION,
+                com.hjq.permissions.Permission.ACCESS_FINE_LOCATION,
+            )
+            .request(object : OnPermissionCallback {
+                override fun onGranted(permissions: MutableList<String>, all: Boolean) {
+                    grumLocationAllowed = com.fersaiyan.cyanbridge.grum.GrumLocation.hasPermission(this@MainActivity)
+                    if (grumLocationAllowed) {
+                        grumLinkScope.launch(Dispatchers.IO) {
+                            runCatching { com.fersaiyan.cyanbridge.grum.GrumLocation.cached(this@MainActivity) }
+                        }
+                        com.fersaiyan.cyanbridge.grum.GrumEye.warmup(this@MainActivity)
+                        Toast.makeText(this@MainActivity, "위치를 허용했어요 · 이제 날씨를 바로 답해요", Toast.LENGTH_SHORT).show()
+                    } else {
+                        Toast.makeText(this@MainActivity, "위치는 '대략적인 위치'만 허용해도 돼요", Toast.LENGTH_LONG).show()
+                    }
+                }
+
+                override fun onDenied(permissions: MutableList<String>, never: Boolean) {
+                    grumLocationAllowed = com.fersaiyan.cyanbridge.grum.GrumLocation.hasPermission(this@MainActivity)
+                    Toast.makeText(this@MainActivity, "위치 권한이 없어도 나머지 기능은 그대로예요", Toast.LENGTH_SHORT).show()
                 }
             })
     }
@@ -1263,7 +1302,7 @@ class MainActivity : AppCompatActivity() {
                 apps = com.fersaiyan.cyanbridge.shared.ui.grum.defaultGrumApps(),
                 link = grumLinkUi(),
                 aiChoice = grumAiChoice,
-                eye = grumEyeState.toUi(),
+                eye = grumEyeState.toUi().copy(locationAllowed = grumLocationAllowed),
                 wake = com.fersaiyan.cyanbridge.shared.ui.grum.GrumWakeUi(
                     enabled = grumWakeState.enabled,
                     listening = grumWakeState.listening,

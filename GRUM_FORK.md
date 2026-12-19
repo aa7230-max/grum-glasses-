@@ -1,5 +1,25 @@
 # 구름 글라스 (Grum Glasses) — CyanBridge 포크
 
+## 구름 안경 1.0.27 (2026-12-19) — 위치 읽기 · 속도 · 최신 글래스 기법
+
+승룡님 요청: "문제점 및 속도개선 및 위치정보 권한줘서 날씨나 일상 소통 대화 쉽고 빠르게 … 지금 속도가 많이 느려 … 최신 글래스 소스 찾아서".
+
+- **위치**: `AndroidManifest.xml`의 위치 권한 3개(`ACCESS_COARSE/FINE_LOCATION`, `ACCESS_LOCATION_EXTRA_COMMANDS`)에 붙어
+  위치 읽기를 막던 `neverForLocation` 제거. `grum/GrumLocation.kt` 신설 — `LocationManager.getLastKnownLocation`(GPS/NETWORK/PASSIVE 중
+  최신·정확값, Play Services 불필요) → TTL 3분 캐시(`Fix(lat, lon, at, ageMs)`), 1시간 넘은 값 제외, 권한 없으면 null.
+  홈의 `LocationCard`(위치 권한 없을 때만) → `onAllowLocation` → `MainActivity.requestGrumLocationPermission()`(XXPermissions, 거절해도 나머지 그대로).
+- **속도 (`GrumEye.kt`)**: 일상 시야 `MAX_EDGE_FAST=768` / `JPEG_QUALITY_FAST=72`(빠른 업로드·판독), 문제 풀이는 1280px/82% 유지.
+  요청 바디에 `mode`(look|solve|chat|remember)·`fast:true`·`loc:{lat,lon}` 추가, solve는 `httpSolve`(readTimeout 45초, 연결 풀 공유).
+  OkHttp `ConnectionPool(4, 5분)`, `GrumEye.warmup(app)`이 앱 시작·안경 연결 때 `/models` GET 1회(1분 스로틀)로 TLS 핸드셰이크 선행 +
+  위치 캐시 예열. 서버 `ms`가 오면 `Log.i("GrumEye", "turn ms=…")`. solve 답 전체 표시(`GrumAnswerText(expandedByDefault=true)`),
+  음성은 `GrumEyeScript.forSolveSpeech`(정답 줄). 글만 온 스트림도 TTS로 읽어 줌.
+- **최신 기법**: `AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK`로 음악을 멈추지 않고 낮춤(Intent-Lab/VisionClaw PR #60; 홀드 카운트로 중첩 재생 처리),
+  A2DP 출력·폰 마이크 입력 유지(불필요한 SCO 진입 없음, 남은 통신 모드만 정리), 요청이 오면 `GrumWake.yieldToEye()`로 대기 인식·이전 음성을
+  즉시 양보(CyanBridge v2.6.1), `GrumWake` 고정 대기 축소(MentraOS PR #3523). `GrumActions.onAudioPreview` 미사용 자리 제거.
+- **인증 불변**: `HeyCyanServerAuth*`·`HeyCyanOfflineAuth*` 무수정. 1.0.10~1.0.26 기능 유지.
+- **검증**: `work/jvmcheck/run127stub.sh` OK, `run127.sh` 새 forSolveSpeech 검사 통과(기존 헤이 구름 테스트 1건은 베이스에서도 실패하는 기존 문제).
+- versionCode 28 / versionName "1.0.27". 자세한 기록은 `HANDOFF.md`.
+
 ## 구름 안경 1.0.10 ~ 1.0.26 (2026-12-19) — 실기기 다듬기
 
 - 사진 수신 복구(썸네일 패딩 제거), 답 접기·짧게, 갤러리 선택/모두 삭제, 음향을 음악 앱 세션에 직접 적용,

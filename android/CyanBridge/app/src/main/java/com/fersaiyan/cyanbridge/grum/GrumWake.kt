@@ -88,6 +88,15 @@ object GrumWake {
         stopLoop()
     }
 
+    /**
+     * 1.0.27 (CyanBridge v2.6.1 — glasses question first): the eye needs the microphone right now.
+     * The waiting listener lets go at once; the loop itself resumes once the eye is done ([GrumEye.isTalking]).
+     */
+    fun yieldToEye() {
+        runCatching { recognizer?.cancel() }
+        _state.value = _state.value.copy(listening = false)
+    }
+
     private fun startLoop(app: Context) {
         if (loop?.isActive == true) return
         if (app.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
@@ -151,9 +160,10 @@ object GrumWake {
         var straightErrors = 0
         while (scope.isActive && _state.value.enabled) {
             // One microphone user at a time: while 구름이 is looking/talking, this listener waits.
+            // 1.0.27 (MentraOS PR #3523 habit): wake up quickly when she is done instead of a long fixed nap.
             if (GrumEye.isTalking() || com.fersaiyan.cyanbridge.ai.live.GeminiLiveForegroundService.sessionRunning) {
                 _state.value = _state.value.copy(listening = false)
-                delay(700)
+                delay(200)
                 continue
             }
             _state.value = _state.value.copy(listening = true)
@@ -202,12 +212,12 @@ object GrumWake {
                         // The phone's speech service dropped this recognizer: a new one is needed, and a calmer retry.
                         runCatching { recognizer?.destroy() }
                         recognizer = null
-                        delay(2_000)
+                        delay(1_000)
                     } else if (heard.code == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) {
                         runCatching { recognizer?.cancel() }
-                        delay(1_500)
+                        delay(500)
                     } else {
-                        delay(if (straightErrors > 2) 1_200 else 500)
+                        delay(if (straightErrors > 2) 800 else 250)
                     }
                     if (straightErrors >= MAX_STRAIGHT_ERRORS) {
                         // Something in the phone keeps refusing: stop quietening the screen and tell why.
@@ -241,7 +251,7 @@ object GrumWake {
             // Fast road first: Gemini Live as 구름이 (voice both ways, the server keeps memory and tools).
             if (startLiveCall(app)) return@launch
             // No spoken cue: the beep says "I hear you", and the microphone opens at once so nothing is missed or delayed.
-            delay(60)
+            delay(30)
             // Voice only: she listens and talks; the camera opens when asked ("이거 보여?") or by the button.
             GrumEye.startConversation(app, look = false)
         }
@@ -314,6 +324,11 @@ object GrumWake {
                 }
 
                 override fun onError(error: Int) {
+                    // A cancel from yieldToEye (the eye took over) is not the phone refusing: it is just silence.
+                    if (GrumEye.isTalking()) {
+                        finish(Heard(Kind.SILENCE))
+                        return
+                    }
                     when (error) {
                         SpeechRecognizer.ERROR_NO_MATCH,
                         SpeechRecognizer.ERROR_SPEECH_TIMEOUT,

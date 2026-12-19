@@ -191,6 +191,21 @@ object GrumEyeScript {
         return if (end >= maxChars / 3) cut.substring(0, end + 1) else cut.trimEnd() + "…"
     }
 
+    /** The line that carries the answer of a solved problem ("정답: 3번", "답 …", "∴ …"). */
+    private val ANSWER_LINE = Regex("(정답|답\\s*[:：]|∴|결론)")
+
+    /**
+     * 1.0.27 — what is read aloud for a problem answer: the final answer line (정답 …), so the glasses speak
+     * the point while the whole 공식 → 풀이 → 정답 stays readable on screen. Falls back to the last line,
+     * then to [forSpeech] of the whole reply.
+     */
+    fun forSolveSpeech(reply: String, maxChars: Int = 240): String {
+        val lines = reply.lines().map { it.trim() }.filter { it.isNotEmpty() }
+        val pick = lines.lastOrNull { ANSWER_LINE.containsMatchIn(it) } ?: lines.lastOrNull().orEmpty()
+        val clean = pick.replace(WHITESPACE, " ").trim()
+        return if (clean.isEmpty()) forSpeech(reply, maxChars) else forSpeech(clean, maxChars)
+    }
+
     /** "기억해 뒀어요" said back after a look becomes a note, with the first thing she saw. */
     fun savedCue(summary: String, maxChars: Int = 120): String {
         val line = forSpeech(summary, maxChars)

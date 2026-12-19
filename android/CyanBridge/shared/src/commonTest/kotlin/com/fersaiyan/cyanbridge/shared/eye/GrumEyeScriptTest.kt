@@ -128,4 +128,15 @@ class GrumEyeScriptTest {
         assertEquals("악상 · 12월 18일 14:02", GrumEyeScript.memoTitle("악상", "12월 18일 14:02"))
         assertEquals("메모 · 방금", GrumEyeScript.memoTitle("", ""))
     }
+
+    @Test
+    fun aProblemIsSpokenAsItsAnswerLine() {
+        val reply = "핵심 공식: V = IR\n풀이: 220V ÷ 22Ω = 10A\n정답: 10A (②번)"
+        assertEquals("정답: 10A (②번)", GrumEyeScript.forSolveSpeech(reply))
+        // No 정답 marker: the last line is read.
+        assertEquals("따라서 5Ω이다.", GrumEyeScript.forSolveSpeech("공식: R = V/I\n따라서 5Ω이다."))
+        // One-line answer and empty reply both stay safe.
+        assertEquals("3번", GrumEyeScript.forSolveSpeech("3번"))
+        assertTrue(GrumEyeScript.forSolveSpeech("  ").isEmpty())
+    }
 }

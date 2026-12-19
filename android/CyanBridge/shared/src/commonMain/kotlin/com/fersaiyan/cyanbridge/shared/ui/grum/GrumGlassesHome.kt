@@ -29,6 +29,7 @@ import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material.icons.outlined.Tune
@@ -129,6 +130,8 @@ data class GrumEyeUi(
     val canSaveWrong: Boolean = false,
     /** JPEG the glasses just took, shown on the live screen next to 구름이's answer. */
     val photo: ByteArray? = null,
+    /** 1.0.27: location permission is granted — weather questions can use the phone's own position. */
+    val locationAllowed: Boolean = true,
 )
 
 /** "헤이 구름" call: the toggle state and what the listener is doing. */
@@ -210,6 +213,8 @@ data class GrumActions(
     val onStopTalk: () -> Unit = {},
     val onSaveWrong: () -> Unit = {},
     val onQuiet: (Boolean) -> Unit = {},
+    /** 1.0.27: one tap to allow location for weather / everyday questions. */
+    val onAllowLocation: () -> Unit = {},
     // 헤이 구름
     val onWake: (Boolean) -> Unit = {},
     // 라이브 / AI
@@ -226,7 +231,6 @@ data class GrumActions(
     val onAudioBand: (Int, Int) -> Unit = { _, _ -> },
     val onAudioSpace: (Int) -> Unit = {},
     val onAudioBass: (Int) -> Unit = {},
-    val onAudioPreview: () -> Unit = {},
     // 녹음메모
     val onMemoAdd: (String, String) -> Unit = { _, _ -> },
     // 채팅
@@ -352,6 +356,7 @@ private fun HomeTab(
         Header(actions.onOpenEngine)
         StatusCard(link, state, actions.onAction, actions.onScanList)
         EyeSection(eye, connected, actions)
+        if (!eye.locationAllowed) LocationCard(actions.onAllowLocation)
         WakeCard(wake, eye, actions.onWake)
         LiveButton(connected, grumLiveReady, aiChoice) { actions.onAction(GlassesDashboardAction.StartGeminiLive) }
         AiChoices(aiChoice, actions.onAiChoice)
@@ -579,7 +584,7 @@ private fun EyeSection(
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSecondaryContainer,
                         )
-                        GrumAnswerText(reply, MaterialTheme.typography.bodyMedium)
+                        GrumAnswerText(reply, MaterialTheme.typography.bodyMedium, expandedByDefault = eye.mode == "solve")
                     }
                 }
             }
@@ -613,6 +618,38 @@ private fun EyeSection(
                     modifier = Modifier.semantics { contentDescription = "조용한 동행 모드" },
                 )
             }
+        }
+    }
+}
+
+/**
+ * 1.0.27: one tap to let the app use the phone's location — weather and everyday questions get answered at once,
+ * and the glasses link is untouched (the system dialog does not stop the BLE service).
+ */
+@Composable
+private fun LocationCard(onAllow: () -> Unit) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer),
+        shape = RoundedCornerShape(20.dp),
+    ) {
+        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Outlined.LocationOn, contentDescription = null, tint = MaterialTheme.colorScheme.onTertiaryContainer)
+                Spacer(Modifier.size(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("위치를 허용하고 날씨 물어보기", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Text(
+                        "\"오늘 날씨 어때?\" 같은 질문에 바로 답해요 · 안경 연결에는 영향 없어요",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onTertiaryContainer,
+                    )
+                }
+            }
+            FilledTonalButton(
+                onClick = onAllow,
+                shapes = ButtonDefaults.shapes(),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            ) { Text("위치 허용하기") }
         }
     }
 }
